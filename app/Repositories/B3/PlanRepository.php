@@ -30,14 +30,18 @@ class PlanRepository
     }
 
     /** All active plans, including fully completed ones, for the persistent worklist. */
-    public function activePlans(int $userId): array
+    public function activePlans(int $userId, ?string $search = null): array
     {
-        return DB::table('KeHoach as K')->where('K.TrangThai', 'ACTIVE')
+        $query = DB::table('KeHoach as K')->where('K.TrangThai', 'ACTIVE')
             ->where('K.Users_id', $userId)
             ->whereExists(function($x) {
                 $x->selectRaw('1')->from('KeHoachHang as KH')
                     ->whereColumn('KH.KeHoach_ID', 'K.id');
-            })->orderByDesc('K.NgayKeHoach')->orderByDesc('K.id')
+            });
+        if ($search !== null && trim($search) !== '') {
+            $query->where('K.MaKeHoach', 'like', '%'.trim($search).'%');
+        }
+        return $query->orderByDesc('K.NgayKeHoach')->orderByDesc('K.id')
             ->select('K.id','K.MaKeHoach','K.NgayKeHoach')->get()
             ->map(fn($p)=>['id'=>(int)$p->id,'ma_ke_hoach'=>$p->MaKeHoach,'ngay'=>$p->NgayKeHoach])->all();
     }
@@ -47,6 +51,11 @@ class PlanRepository
         if (!DB::table('KeHoach')->where('id', $planId)->where('Users_id', $userId)->exists()) {
             throw B3Exception::make('PLAN_NOT_FOUND', 'Không tìm thấy kế hoạch.', 404);
         }
+    }
+
+    public function isActive(int $planId, int $userId): bool
+    {
+        return DB::table('KeHoach')->where('id', $planId)->where('Users_id', $userId)->where('TrangThai', 'ACTIVE')->exists();
     }
 
     public function loadPlanState(int $planId, int $userId): array

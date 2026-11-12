@@ -11,16 +11,28 @@ let chromium;
 try{({chromium}=require(process.env.B3_PLAYWRIGHT_MODULE||'playwright'));}
 catch(error){if(error.code!=='MODULE_NOT_FOUND')throw error;}
 const baseCss=`html{font-size:16px;line-height:1.5}h1,h2,h3,h4,p{margin-top:0}button,input,select{font:inherit}button{cursor:pointer}.d-none{display:none!important}.btn{display:inline-block;padding:.375rem .75rem;border:1px solid transparent;border-radius:.375rem;text-align:center;line-height:1.5}.btn-primary{background:#0d6efd;color:#fff}.btn-outline-secondary{background:#fff;border-color:#6c757d;color:#6c757d}.form-control,.form-select{display:block;width:100%;padding:.375rem .75rem;border:1px solid #ced4da;border-radius:.375rem;background:#fff}.form-check-input{width:1em;height:1em;margin:0}.table{width:100%;border-collapse:collapse}.table td,.table th{padding:.5rem}.text-end{text-align:right}.row{display:flex;flex-wrap:wrap;gap:1rem}.col-12{width:100%}.w-100{width:100%}@media(min-width:768px){.col-md-7{width:58%}.col-md-5{flex:1}}`;
+const table=fs.readFileSync(path.join(root,'resources/views/b3/worklist-table.blade.php'),'utf8');
 const blade=fs.readFileSync(path.join(root,'resources/views/welcome.blade.php'),'utf8')
+  .replace(/@include\('b3\.worklist-table', \['prefix' => '([^']*)', 'titleId' => '([^']*)'\]\)/g,
+    (_,prefix,titleId)=>table.replaceAll('{{ $prefix }}',prefix).replaceAll('{{ $titleId }}',titleId))
   .replace(/\{\{--[\s\S]*?--\}\}/g,'').replace(/^\s*@[^\r\n]*/gm,'');
 const html=`<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${baseCss}</style><link rel="stylesheet" href="/css/cat-day/cat-day-ui.css"></head><body>${blade}<script src="/js/cat-day/b3-state.js"></script><script src="/mock.js"></script><script src="/js/cat-day/cat-day-ui.js"></script></body></html>`;
 const mock=`
-window.__calls={save:[],camera:0};
+window.__calls={save:[],camera:0,worklist:[]};
 window.__plan={id:7,ma_ke_hoach:'KH-2026-007'};
 window.__rows=Array.from({length:24},(_,i)=>({row_type:'FULL_CUT',completed:false,ma_ke_hoach:'KH-2026-007',ten_san_pham:'Dây điện CV 2.5',tinh_trang:'Chưa thực hiện',chieu_dai_lay:100,so_luong_cuon:1,lot:'LOT-007-'+i}));
 window.__context={plan:window.__plan,item:{id:11,product_name:'Dây điện CV 2.5',standard_length:400,whole_required:2,whole_done:0,quy_cach_id:8},available_actions:['CUT_FULL_REEL'],groups:[{id:19,details:Array.from({length:18},(_,i)=>({id:100+i,ChieuDaiCanCat:100+i*10,done:0,selectable:true}))}]};
 window.__source={source_type:'CUON_CHAN',raw_qr:'BIN-007-QR',ma_bin:'BIN-007',chieu:400};
-window.B3Api={session:async()=>({user:{username:'tester',name:'Kiểm thử'}}),worklist:async()=>({rows:window.__rows}),allWorklist:async()=>({rows:window.__rows}),resolveQr:async(raw)=>({source:{...window.__source,raw_qr:raw},source_version:'initial-revision',selected_context:window.__context,candidate_contexts:[window.__context],operation_token:'test-token'}),takeWhole:async(payload)=>{window.__calls.save.push(payload);return {plan_complete:false};}};
+window.__worklistPage=async(section,requestedPage)=>{
+  window.__calls.worklist.push([section,requestedPage]);
+  const rows=window.__rows.filter(r=>Boolean(r.completed)===(section==='completed'));
+  if(section==='completed')rows.reverse();
+  else rows.sort((a,b)=>Number(!a.tinh_trang.startsWith('Đang thực hiện'))-Number(!b.tinh_trang.startsWith('Đang thực hiện'))
+    ||a.ten_san_pham.localeCompare(b.ten_san_pham,'vi'));
+  const total=rows.length,last_page=Math.max(1,Math.ceil(total/10)),page=Math.min(requestedPage,last_page);
+  return {rows:rows.slice((page-1)*10,page*10),total,last_page,page};
+};
+window.B3Api={session:async()=>({user:{username:'tester',name:'Kiểm thử'}}),worklist:async(id,section,page)=>window.__worklistPage(section,page),allWorklist:window.__worklistPage,resolveQr:async(raw)=>({source:{...window.__source,raw_qr:raw},source_version:'initial-revision',selected_context:window.__context,candidate_contexts:[window.__context],operation_token:'test-token'}),takeWhole:async(payload)=>{window.__calls.save.push(payload);return {plan_complete:false};}};
 window.B3Api.cut=async payload=>{
   window.__calls.save.push(payload);
   const group=window.__context.groups.find(g=>g.id===payload.group_id),detail=group.details.find(d=>d.id===payload.detail_id);
@@ -339,7 +351,7 @@ for(const viewport of [{width:390,height:844},{width:1366,height:900}]){
     const browser=await chromium.launch({headless:true});
     try{
       const {page,errors}=await harness(browser,viewport);
-      await page.evaluate(()=>{window.__b3.go(2);document.querySelector('#table-scroll').scrollLeft=120;window.scrollTo(0,200);});
+      await page.evaluate(async()=>{await window.__b3.go(2);document.querySelector('#table-scroll').scrollLeft=120;window.scrollTo(0,200);});
       const list=await page.evaluate(()=>({y:window.scrollY,x:document.querySelector('#table-scroll').scrollLeft,rows:document.querySelector('#plan-table-body').textContent}));
       await scan(page);
       const decision=page.locator('#b3-cut-settings-dialog');
@@ -529,22 +541,49 @@ test('worklist badges and order refresh only after Save succeeds',{skip:!chromiu
       };
     });
     const ids=()=>page.evaluate(()=>window.B3State.worklist.map(row=>row.work_id));
-    assert.deepEqual(await ids(),['running','other','waiting','done']);
+    assert.deepEqual(await ids(),['running','other','waiting']);
     const colors=await page.locator('#plan-table-body .b3-status-badge').evaluateAll(nodes=>nodes.map(node=>({
       background:getComputedStyle(node).backgroundColor,text:node.textContent,
     })));
     assert.equal(colors[0].background,'rgb(255, 243, 205)');assert.equal(colors[0].text,'Đang thực hiện (1/2)');
     assert.equal(colors[2].background,'rgb(255, 255, 255)');
-    assert.equal(colors[3].background,'rgb(209, 231, 221)');
+    await page.locator('#completed-worklist-title').click();
+    const doneBadge=page.locator('#completed-plan-table-body .b3-status-done').first();
+    assert.equal(await doneBadge.evaluate(node=>getComputedStyle(node).backgroundColor),'rgb(209, 231, 221)');
     await scan(page);await accept(page);
-    assert.deepEqual(await ids(),['running','other','waiting','done'],'parameter confirmation cannot complete a worklist item');
+    assert.deepEqual(await ids(),['running','other','waiting'],'parameter confirmation cannot complete a worklist item');
     assert.equal(await page.evaluate(()=>window.__calls.save.length),0);
     await page.locator('#b3-save-action').click();
     await page.waitForFunction(()=>window.B3State.worklistReady&&window.B3State.cutSession?.cutsSaved===1);
     assert.equal(await page.locator('#b3-result-page').isVisible(),true);
-    assert.deepEqual(await ids(),['other','waiting','running','done']);
-    assert.equal(await page.locator('#plan-table-body .b3-status-done').first().textContent(),'Đã thực hiện (2/2)');
-    assert.equal(await page.locator('#plan-table-body tr').first().locator('td').count(),9);
+    assert.deepEqual(await ids(),['other','waiting']);
+    assert.equal(await doneBadge.textContent(),'Đã thực hiện (2/2)');
+    assert.equal(await page.locator('#plan-table-body tr').first().locator('td').count(),11);
+    assert.deepEqual(errors,[]);
+  }finally{await browser.close();}
+});
+
+for(const width of [390,1366])test('worklist loads history on demand and ellipsizes the exact QR at width '+width,{skip:!chromium,timeout:15000},async()=>{
+  const browser=await chromium.launch({headless:true});
+  try{
+    const {page,errors}=await harness(browser,{width,height:900});
+    const qr='E15-265458/5-01-00; Cáp điện\r\n'+('Cu/XLPE/PVC '.repeat(20))+'<&>';
+    await page.evaluate(qr=>{
+      window.__rows.push({completed:true,ma_ke_hoach:'814',ten_san_pham:'Cáp điện',lot:qr,
+        tinh_trang:'Đã thực hiện',so_truoc_cat:[0,1817],so_da_cat:[1817,1317],so_con_lai:[0,1317]});
+    },qr);
+    assert.equal(await page.locator('#pending-worklist').getAttribute('open'),'');
+    assert.equal(await page.locator('#completed-worklist').getAttribute('open'),null);
+    assert.deepEqual(await page.evaluate(()=>window.__calls.worklist),[['pending',1]]);
+    await page.locator('#completed-worklist-title').click();
+    const lot=page.locator('#completed-plan-table-body .b3-lot-value');
+    assert.equal(await lot.textContent(),qr);
+    assert.equal(await lot.getAttribute('title'),qr);
+    assert.equal(await lot.evaluate(node=>getComputedStyle(node).textOverflow==='ellipsis'&&node.scrollWidth>node.clientWidth),true);
+    assert.deepEqual(await page.evaluate(()=>window.__calls.worklist),[['pending',1],['completed',1]]);
+    await page.locator('#pending-worklist-title').click();
+    assert.equal(await page.locator('#pending-worklist').getAttribute('open'),null);
+    assert.equal(await page.locator('#open-qr').isEnabled(),true);
     assert.deepEqual(errors,[]);
   }finally{await browser.close();}
 });

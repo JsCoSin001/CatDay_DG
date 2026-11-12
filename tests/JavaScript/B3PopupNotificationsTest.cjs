@@ -7,6 +7,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 const js = fs.readFileSync(path.join(root, 'public/js/cat-day/cat-day-ui.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public/css/cat-day/cat-day-ui.css'), 'utf8');
+const emptyPage = {rows:[], page:1, last_page:1, total:0};
 
 function setup({ reducedMotion = false } = {}) {
   let now = 0, id = 0;
@@ -63,7 +64,7 @@ function setup({ reducedMotion = false } = {}) {
     dispatch(type) {for(const cb of documentEvents.get(type)||[])cb();}
   };
   const FakeDate = class extends Date {static now(){return now;}};
-  const window = {B3State:{},B3Api:{},matchMedia:()=>({matches:reducedMotion})};
+  const window = {B3State:{hasPlanScope(){return this.showAll||!!this.selectedPlan;}},B3Api:{},matchMedia:()=>({matches:reducedMotion})};
   const context = vm.createContext({document,window,Date:FakeDate,setTimeout:setTimer,clearTimeout:clearTimer,console});
   vm.runInContext(js.replace(/\}\)\(\);\s*$/, 'globalThis.testB3Popup={alertUser,showApp,showLogin,changePlanScope};})();'),context,{filename:'cat-day-ui.js'});
   return {alert:(type,message)=>context.testB3Popup.alertUser(type,message),host,advance,document,window,jobs,
@@ -140,7 +141,7 @@ test('switching to background resumes countdown even if hovered; stale popup gon
 });
 test('changing context removes previous alerts but failed request does not', async()=>{
   const s=setup();s.alert('danger','Previous');s.window.B3State.selectedPlan={id:1};s.window.B3State.showAll=false;
-  s.window.B3Api.worklist=async()=>({rows:[]});
+  s.window.B3Api.worklist=async()=>emptyPage;
   await s.scope({id:2,ma_ke_hoach:'P2'},false);
   assert.equal(s.host.children.length,0);
   s.alert('danger','Keep previous');
@@ -204,12 +205,12 @@ test('focus moving within popup must not restart countdown',()=>{
 });
 test('successful transition to a new plan clears toast, transition to same plan preserves it',async()=>{
   const s=setup();s.window.B3State.selectedPlan={id:1,ma_ke_hoach:'P1'};s.window.B3State.showAll=false;
-  s.window.B3Api.worklist=async()=>({rows:[]});
+  s.window.B3Api.worklist=async()=>emptyPage;
   s.alert('danger','keep');await s.scope({id:1,ma_ke_hoach:'P1'},false);
   assert.deepEqual(s.host.children.map(message),['keep']);
   await s.scope({id:2,ma_ke_hoach:'P2'},false);
   assert.equal(s.host.children.length,0);
-  s.alert('success','next');s.window.B3Api.allWorklist=async()=>({rows:[]});
+  s.alert('success','next');s.window.B3Api.allWorklist=async()=>emptyPage;
   await s.scope(null,true);assert.equal(s.host.children.length,0);
 });
 test('login success clears stale notification without modifying API messages',()=>{
@@ -280,7 +281,7 @@ test('screen reader roles distinguish success from error, and X has accessible l
 });
 test('changing from show-all to selected plan clears popup',async()=>{
   const s=setup();s.window.B3State.showAll=true;s.window.B3State.selectedPlan=null;
-  s.window.B3Api.worklist=async()=>({rows:[]});
+  s.window.B3Api.worklist=async()=>emptyPage;
   s.alert('danger','previous plan');await s.scope({id:4,ma_ke_hoach:'K4'},false);
   assert.equal(s.host.children.length,0);
 });

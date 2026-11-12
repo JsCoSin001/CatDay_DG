@@ -142,44 +142,21 @@
                 <div class="swipe-hint" aria-hidden="true">← Vuốt ngang bảng →</div>
             </div>
 
-            <div id="table-scroll" class="table-scroll" tabindex="0" aria-label="Bảng kế hoạch, có thể vuốt ngang">
-                <table class="table app-table align-middle mb-0">
-                    <thead>
-                        <tr>
-                            <th>Mã kế hoạch</th>
-                            <th>Tên sản phẩm</th>
-                            <th>LOT</th>
-                            <th>Tình trạng</th>
-                            <th class="text-end">Chiều dài lấy</th>
-                            <th class="text-end">Số lượng cuộn</th>
-                            <th class="text-end">Số cuộn cắt lẻ</th>
-                            <th class="text-end">Số đầu</th>
-                            <th class="text-end">Số cuối</th>
-                        </tr>
-                    </thead>
-                    <tbody id="plan-table-body"></tbody>
-                </table>
+            <details id="pending-worklist" class="worklist-panel" open>
+                <summary id="pending-worklist-title">
+                    <span>Chưa/Đang thực hiện</span>
+                    <svg class="b3-disclosure-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                @include('b3.worklist-table', ['prefix' => '', 'titleId' => 'pending-worklist-title'])
+            </details>
 
-                <div id="empty-state" class="empty-state">
-                    <div class="empty-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
-                            <path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/>
-                            <path d="M7 8h10M7 12h7M7 16h4"/>
-                        </svg>
-                    </div>
-                    <strong>Chưa có dữ liệu kế hoạch</strong>
-                    <span>Chọn mã kế hoạch hoặc bật tìm toàn bộ để xem công việc còn lại.</span>
-                </div>
-            </div>
-
-            <nav id="pagination" class="pagination-shell" aria-label="Phân trang" hidden>
-                <div id="desktop-pagination" class="desktop-pagination"></div>
-                <div class="mobile-pagination">
-                    <button id="mobile-prev" type="button" class="page-nav" aria-label="Trang trước">‹</button>
-                    <span id="mobile-page-label">Trang 1/1</span>
-                    <button id="mobile-next" type="button" class="page-nav" aria-label="Trang sau">›</button>
-                </div>
-            </nav>
+            <details id="completed-worklist" class="worklist-panel">
+                <summary id="completed-worklist-title">
+                    <span>Đã thực hiện</span>
+                    <svg class="b3-disclosure-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                @include('b3.worklist-table', ['prefix' => 'completed-', 'titleId' => 'completed-worklist-title'])
+            </details>
         </section>
     </main>
 </div>

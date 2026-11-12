@@ -30,19 +30,20 @@ function harness(){
   vm.runInContext(uiJs.replace(/\}\)\(\);\s*$/,'globalThis.__b3Test={updateQrControls:typeof updateQrControls==="function"?updateQrControls:undefined,closeDecisionOverlay:typeof closeDecisionOverlay==="function"?closeDecisionOverlay:undefined,showResultPage,closeResultPage,showCutSettingsDialog,openScanner,changePlanScope,loadWorklist,saveAction,selectPlan,bindPlanSearch,resetPlanScope,showLogin,bindResultPage,handleSessionExpired,resolveScan,init,chooseContext};})();'),ctx);
   return {s,nodes,doc,win,api:ctx.__b3Test};
 }
-const pending=[{row_type:'FULL_TAKE',completed:true},{row_type:'FULL_TAKE',completed:false}];
-function ready(h){h.s.user={username:'test'};h.s.selectedPlan={id:1,ma_ke_hoach:'KH01'};h.s.showAll=false;h.s.worklist=pending;h.s.worklistReady=true;h.s.worklistLoading=false;h.s.planInputDirty=false;}
+const pending=[{row_type:'FULL_TAKE',completed:false}];
+const worklistPage=(rows=pending)=>({rows,page:1,last_page:1,total:rows.length});
+function ready(h){h.s.user={username:'test'};h.s.selectedPlan={id:1,ma_ke_hoach:'KH01'};h.s.showAll=false;h.s.worklist=pending;h.s.worklistTotal=1;h.s.worklistReady=true;h.s.worklistLoading=false;h.s.planInputDirty=false;}
 
 test('QR requires authenticated, verified pending work and filters completed grouped rows',()=>{
   const h=harness();ready(h);h.api.updateQrControls();assert.equal(h.nodes['open-qr'].disabled,false);
-  h.s.worklist=[{row_type:'FULL_TAKE',completed:true}];h.api.updateQrControls();assert.equal(h.nodes['open-qr'].disabled,true);
-  h.s.worklist=pending;h.s.worklistReady=false;h.api.updateQrControls();assert.equal(h.nodes['open-qr'].disabled,true);
+  h.s.worklist=[];h.s.worklistTotal=0;h.api.updateQrControls();assert.equal(h.nodes['open-qr'].disabled,true);
+  h.s.worklist=pending;h.s.worklistTotal=1;h.s.worklistReady=false;h.api.updateQrControls();assert.equal(h.nodes['open-qr'].disabled,true);
   h.s.worklistReady=true;h.s.planInputDirty=true;h.api.updateQrControls();assert.equal(h.nodes['continuous-scan'].disabled,true);
 });
 
 test('selecting a plan with pending work enables the initially disabled QR controls',async()=>{
   const h=harness();h.s.user={username:'test'};
-  h.win.B3Api.worklist=async()=>({rows:pending});
+  h.win.B3Api.worklist=async()=>worklistPage();
   await h.api.selectPlan({id:1,ma_ke_hoach:'KH01'});
   assert.equal(h.nodes['open-qr'].disabled,false);
   assert.equal(h.nodes['open-qr'].attributes['aria-disabled'],'false');
@@ -54,10 +55,10 @@ test('selecting a plan with pending work enables the initially disabled QR contr
 
 test('searching all plans enables QR only when unfinished work is returned',async()=>{
   const h=harness();h.s.user={username:'test'};
-  h.win.B3Api.allWorklist=async()=>({rows:pending});
+  h.win.B3Api.allWorklist=async()=>worklistPage();
   await h.api.changePlanScope(null,true);
   assert.equal(h.nodes['open-qr'].disabled,false);
-  h.win.B3Api.allWorklist=async()=>({rows:[{row_type:'FULL_TAKE',completed:true}]});
+  h.win.B3Api.allWorklist=async()=>worklistPage([]);
   await h.api.loadWorklist();
   assert.equal(h.nodes['open-qr'].disabled,true);
   assert.equal(h.nodes['b3-qr-guidance'].hidden,false);
@@ -65,7 +66,7 @@ test('searching all plans enables QR only when unfinished work is returned',asyn
 
 for(const clickTableWhileLoading of [false,true])test(`search-all click after editing the selected plan enables QR (table click: ${clickTableWhileLoading})`,async()=>{
   const h=harness();h.s.user={username:'test'};
-  h.win.B3Api.worklist=async()=>({rows:pending});
+  h.win.B3Api.worklist=async()=>worklistPage();
   await h.api.selectPlan({id:1,ma_ke_hoach:'KH01'});
   h.api.bindPlanSearch();
   const input=h.nodes['plan-search'];input.value='KH02';input.listeners.input();
@@ -73,7 +74,7 @@ for(const clickTableWhileLoading of [false,true])test(`search-all click after ed
   const button=h.nodes['search-all'];const task=button.listeners.click();
   h.doc.listeners.click({target:button});
   if(clickTableWhileLoading)h.doc.listeners.click({target:h.nodes['plan-table-body']});
-  respond({rows:pending});await task;
+  respond(worklistPage());await task;
   assert.equal(h.nodes['open-qr'].disabled,false);
   assert.equal(h.s.showAll,true);
   assert.equal(input.value,'');
@@ -82,19 +83,19 @@ for(const clickTableWhileLoading of [false,true])test(`search-all click after ed
 
 test('pending worklist requests temporarily disable QR until refreshed data arrives',async()=>{
   const h=harness();h.s.user={username:'test'};
-  h.win.B3Api.worklist=async()=>({rows:pending});
+  h.win.B3Api.worklist=async()=>worklistPage();
   await h.api.selectPlan({id:1,ma_ke_hoach:'KH01'});
   assert.equal(h.nodes['open-qr'].disabled,false);
   let respond;h.win.B3Api.worklist=()=>new Promise(resolve=>{respond=resolve;});
   const task=h.api.loadWorklist();
   assert.equal(h.nodes['open-qr'].disabled,true);
-  respond({rows:pending});await task;
+  respond(worklistPage());await task;
   assert.equal(h.nodes['open-qr'].disabled,false);
 });
 
 test('editing the selected plan blocks QR and Escape restores the verified selection',async()=>{
   const h=harness();h.s.user={username:'test'};
-  h.win.B3Api.worklist=async()=>({rows:pending});
+  h.win.B3Api.worklist=async()=>worklistPage();
   await h.api.selectPlan({id:1,ma_ke_hoach:'KH01'});
   h.api.bindPlanSearch();
   const input=h.nodes['plan-search'];input.value='KH02';input.listeners.input();
@@ -106,7 +107,7 @@ test('editing the selected plan blocks QR and Escape restores the verified selec
 
 test('resetting the selection and signing out disable QR controls again',async()=>{
   const h=harness();h.s.user={username:'test'};
-  h.win.B3Api.worklist=async()=>({rows:pending});
+  h.win.B3Api.worklist=async()=>worklistPage();
   await h.api.selectPlan({id:1,ma_ke_hoach:'KH01'});
   h.api.resetPlanScope();
   assert.equal(h.nodes['open-qr'].disabled,true);
@@ -147,7 +148,7 @@ test('typing a different plan during pending scope load must not be overwritten'
  h.win.B3Api.worklist=()=>new Promise(resolve=>{respond=resolve;});
  const task=h.api.changePlanScope({id:2,ma_ke_hoach:'KH02'},false);
  h.nodes['plan-search'].value='KH03';h.nodes['plan-search'].listeners.input();
- respond({rows:[{row_type:'FULL_TAKE'}]});await task;
+ respond(worklistPage());await task;
  assert.equal(h.nodes['plan-search'].value,'KH03');
  assert.equal(h.s.planInputDirty,true);
  assert.equal(h.nodes['open-qr'].disabled,true);
@@ -158,7 +159,7 @@ test('result page scan choice overrides the main screen choice after successful 
  const h=harness();ready(h);
  h.s.scan={source:{raw_qr:'abc'}};h.s.context={plan:{id:1},item:{id:20}};h.s.action='TAKE_WHOLE_REEL';
  h.win.B3Api.takeWhole=async()=>({plan_complete:false});
- h.win.B3Api.worklist=async()=>({rows:[{row_type:'FULL_TAKE'}]});
+ h.win.B3Api.worklist=async()=>worklistPage();
  h.nodes['continuous-scan'].checked=true;h.nodes['b3-continue-scan'].checked=false;
  let cameraOpens=0;h.win.QrCameraModal=class{async open(){cameraOpens++;}};
  await h.api.saveAction();await new Promise(resolve=>setTimeout(resolve,240));

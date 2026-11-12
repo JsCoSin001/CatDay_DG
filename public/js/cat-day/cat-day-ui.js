@@ -3,6 +3,7 @@
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
 const state=window.B3State; const api=window.B3Api; const PAGE_SIZE=10;
 let planRequestVersion=0, worklistRequestVersion=0, planInputRevision=0, planSearchTimer=null, highlightedPlanIndex=-1;
+let completedRequestVersion=0, completedPage={rows:[],page:1,last_page:1,total:0,loaded:false};
 let planLoadingTimer=null, pageLoadingId=0, saveInProgress=false, scanOpening=false;
 let resultPageOpen=false, resultNavigation=null, scanResolveVersion=0;
 let resultViewportTimer=null;
@@ -33,23 +34,16 @@ function showPlanLoading(version){
 }
 const esc=(v)=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
 const fmt=(v)=>v===null||v===undefined?'':String(v);
-const productCollator=new Intl.Collator('vi',{sensitivity:'base'});
-const planCollator=new Intl.Collator('vi',{sensitivity:'base',numeric:true});
 function worklistStatus(row){
     const raw=String(row.tinh_trang||'').trim();
-    let rank=1,name='pending',label='Chưa thực hiện';
+    let name='pending',label='Chưa thực hiện';
     if(row.completed||/^(Hoàn thành|Đã thực hiện)/i.test(raw)){
-        rank=2;name='done';label='Đã thực hiện';
+        name='done';label='Đã thực hiện';
     }else if(/^Đang thực hiện/i.test(raw)){
-        rank=0;name='progress';label='Đang thực hiện';
+        name='progress';label='Đang thực hiện';
     }
     const count=raw.match(/\(\d+\/\d+\)\s*$/);
-    return {rank,name,label:label+(count?' '+count[0].trim():'')};
-}
-function sortWorklist(rows){
-    return rows.slice().sort((a,b)=>worklistStatus(a).rank-worklistStatus(b).rank
-        ||productCollator.compare(String(a.ten_san_pham||''),String(b.ten_san_pham||''))
-        ||planCollator.compare(String(a.ma_ke_hoach||''),String(b.ma_ke_hoach||'')));
+    return {name,label:label+(count?' '+count[0].trim():'')};
 }
 function statusBadge(row){
     const status=worklistStatus(row);
@@ -260,9 +254,11 @@ function showApp(user){
 function bindLogin(){const f=$('#login-form');if(!f)return;f.addEventListener('submit',async e=>{e.preventDefault();++scanResolveVersion;await withPageLoading('Đang đăng nhập...',async()=>{try{const r=await api.login($('#login-username').value.trim(),$('#login-password').value);showApp(r.user);resetPlanScope();}catch(err){alertUser('danger',err.message);}},'auth');});}
 function resetPlanScope(){
     clearTimeout(planSearchTimer);planRequestVersion++;worklistRequestVersion++;scanResolveVersion++;
-    state.plans=[];state.selectedPlan=null;state.showAll=false;state.worklist=[];state.page=1;
+    state.plans=[];state.selectedPlan=null;state.showAll=false;
+    setPendingPage({rows:[],page:1,last_page:1,total:0});resetWorklistPanels();
     state.worklistReady=false;state.worklistLoading=false;state.planInputDirty=false;updateQrControls();
     const input=$('#plan-search');if(input)input.value='';closePlanOptions();renderTable();
+    const summary=$('#result-summary');if(summary)summary.textContent='Chọn mã kế hoạch hoặc nhấn “Tìm toàn bộ kế hoạch”.';
 }
 function bindAccount(){
     const menuButton=$('#mobile-menu-button'),menu=$('#mobile-menu'),wrap=$('.mobile-menu-wrap');
@@ -372,44 +368,159 @@ async function selectPlan(plan){
 }
 async function changePlanScope(plan,all){
     ++scanResolveVersion;
-    state.worklistLoading=true;state.worklistReady=false;updateQrControls();
-    return withPageLoading('Đang tải danh sách kế hoạch...',async()=>{
-    const previous={selectedPlan:state.selectedPlan,showAll:state.showAll,worklist:state.worklist,page:state.page};
-    const version=++worklistRequestVersion;
-    const input=$('#plan-search'),inputRevisionAtStart=planInputRevision;
-    try{
-        const r=all?await api.allWorklist():await api.worklist(plan.id);
-        if(version!==worklistRequestVersion)return;
-        if(state.showAll!==all||(!all&&String(state.selectedPlan?.id??'')!==String(plan?.id??'')))popupClearAll();
-        state.selectedPlan=plan;state.showAll=all;state.worklist=sortWorklist(r.rows||[]);state.page=1;state.worklistReady=true;
+    const input=$('#plan-search'), inputRevisionAtStart=planInputRevision;
+    return loadPendingPage(1,plan,all,()=>{
+        if(state.showAll!==all||(!all&&String(state.selectedPlan?.id??'')!==String(plan.id)))popupClearAll();
+        state.selectedPlan=plan;state.showAll=all;resetWorklistPanels();
         const editedWhileLoading=planInputRevision!==inputRevisionAtStart&&state.planInputDirty;
         if(input&&!editedWhileLoading)input.value=all?'':plan.ma_ke_hoach;
         const expected=all?'':plan.ma_ke_hoach;
         state.planInputDirty=!!input&&input.value.trim().toLowerCase()!==expected.toLowerCase();
-        renderTable();
-    }catch(e){
-        if(version!==worklistRequestVersion)return;
-        state.selectedPlan=previous.selectedPlan;state.showAll=previous.showAll;
-        state.worklist=previous.worklist;state.page=previous.page;
-        restorePlanInput();renderTable();alertUser('danger',e.message);
-    }finally{if(version===worklistRequestVersion){state.worklistLoading=false;updateQrControls();}}
-    },'worklist');
+        const summary=$('#result-summary');
+        if(summary)summary.textContent=all?'Đang xem toàn bộ kế hoạch':plan.ma_ke_hoach;
+    },restorePlanInput);
 }
-async function loadWorklist(){
-    state.worklistLoading=true;state.worklistReady=false;updateQrControls();
-    return withPageLoading('Đang tải danh sách kế hoạch...',async()=>{
+
+function getWorklistPage(plan,all,section,page){
+    return all?api.allWorklist(section,page):api.worklist(plan.id,section,page);
+}
+function setPendingPage(result){
+    state.worklist=result.rows;
+    state.page=result.page;
+    state.worklistLastPage=result.last_page;
+    state.worklistTotal=result.total;
+}
+async function loadPendingPage(page,plan=state.selectedPlan,all=state.showAll,onSuccess,onError){
     const version=++worklistRequestVersion;
-    try{let r;if(state.showAll)r=await api.allWorklist();else if(state.selectedPlan)r=await api.worklist(state.selectedPlan.id);else{state.worklist=[];renderTable();return;}
-        if(version!==worklistRequestVersion)return;
-        state.worklist=sortWorklist(r.rows||[]);state.worklistReady=true;renderTable();
-    }catch(e){if(version===worklistRequestVersion)alertUser('danger',e.message);}
-    finally{if(version===worklistRequestVersion){state.worklistLoading=false;updateQrControls();}}
+    state.worklistLoading=true;updateQrControls();
+    return withPageLoading('Đang tải danh sách kế hoạch...',async()=>{
+        try{
+            const result=await getWorklistPage(plan,all,'pending',page);
+            if(version!==worklistRequestVersion)return;
+            onSuccess?.();
+            setPendingPage(result);state.worklistReady=true;renderTable();
+        }catch(error){
+            if(version!==worklistRequestVersion)return;
+            onError?.();alertUser('danger',error.message);
+        }finally{
+            if(version===worklistRequestVersion){state.worklistLoading=false;updateQrControls();}
+        }
     },'worklist');
 }
-function renderTable(){const body=$('#plan-table-body'),empty=$('#empty-state'),pag=$('#pagination');if(!body)return;const total=state.worklist.length,pages=Math.max(1,Math.ceil(total/PAGE_SIZE));state.page=Math.min(state.page,pages);const rows=state.worklist.slice((state.page-1)*PAGE_SIZE,state.page*PAGE_SIZE);body.innerHTML=rows.map(r=>`<tr><td>${esc(r.ma_ke_hoach)}</td><td>${esc(r.ten_san_pham)}</td><td>${esc(fmt(r.lot))}</td><td>${statusBadge(r)}</td><td class="text-end">${esc(fmt(r.chieu_dai_lay))}</td><td class="text-end">${esc(fmt(r.so_luong_cuon))}</td><td class="text-end">${esc(fmt(r.so_cuon_cat_le))}</td><td class="text-end">${esc(fmt(r.so_dau))}</td><td class="text-end">${esc(fmt(r.so_cuoi))}</td></tr>`).join('');if(empty){empty.hidden=total>0;empty.querySelector('span').textContent='Chọn mã kế hoạch hoặc nhấn Tìm toàn bộ kế hoạch để xem công việc còn lại.';}if(pag)pag.hidden=total<=PAGE_SIZE;$('#result-summary').textContent=state.showAll?(total?`Đang xem toàn bộ kế hoạch · ${total} dòng công việc`:'Đang xem toàn bộ kế hoạch · Chưa có dữ liệu.'):(total?`${total} dòng công việc`:'Chưa có dữ liệu kế hoạch.');renderPagination(pages);}
-function bindPagination(){$('#mobile-prev')?.addEventListener('click',()=>go(state.page-1));$('#mobile-next')?.addEventListener('click',()=>go(state.page+1));}
-function renderPagination(pages){const h=$('#desktop-pagination');if(h){h.innerHTML='';for(let i=1;i<=pages;i++){const b=document.createElement('button');b.className='page-number'+(i===state.page?' active':'');b.textContent=i;b.onclick=()=>go(i);h.appendChild(b);}}const l=$('#mobile-page-label');if(l)l.textContent=`Trang ${state.page}/${pages}`;}
-function go(p){const pages=Math.max(1,Math.ceil(state.worklist.length/PAGE_SIZE));state.page=Math.min(Math.max(1,p),pages);renderTable();}
+
+function resetWorklistPanels(){
+    ++completedRequestVersion;
+    completedPage={rows:[],page:1,last_page:1,total:0,loaded:false};
+    const pending=$('#pending-worklist'), completed=$('#completed-worklist');
+    if(pending)pending.open=true;
+    if(completed)completed.open=false;
+    renderTable(true);
+}
+async function loadCompletedPage(page=1){
+    if(!state.hasPlanScope())return;
+    const version=++completedRequestVersion;
+    const message=$('#completed-empty-state');
+    completedPage.loading=true;
+    if(message && !completedPage.loaded && completedPage.rows.length===0){
+        message.hidden=false;message.textContent='Đang tải công việc đã thực hiện…';
+    }
+    try{
+        const result=await getWorklistPage(state.selectedPlan,state.showAll,'completed',page);
+        if(version!==completedRequestVersion)return;
+        completedPage={...result,loaded:true};
+        renderTable(true);
+    }catch(error){
+        if(version!==completedRequestVersion)return;
+        completedPage.loaded=false;
+        if(message && completedPage.rows.length===0){
+            message.hidden=false;message.textContent='Đóng rồi mở lại bảng để thử lại.';
+        }
+        alertUser('danger',error.message);
+    }finally{
+        if(version===completedRequestVersion)completedPage.loading=false;
+    }
+}
+function loadWorklist(){
+    if(!state.hasPlanScope())return;
+    state.worklistReady=false;
+    if($('#completed-worklist')?.open)void loadCompletedPage(completedPage.page);
+    else{
+        ++completedRequestVersion;
+        completedPage.loaded=false;
+        completedPage.loading=false;
+    }
+    return loadPendingPage(state.page);
+}
+
+const markerPair=pair=>Array.isArray(pair)?pair.join(' - '):'';
+function renderTable(completed=false){
+    const prefix=completed?'completed-':'';
+    const node=id=>$('#'+prefix+id);
+    const body=node('plan-table-body');
+    if(!body)return;
+    const {rows,page,last_page:lastPage}=completed?completedPage:{
+        rows:state.worklist,page:state.page,last_page:state.worklistLastPage,
+    };
+    body.innerHTML=rows.map((row,index)=>{
+        return `<tr><td class="text-end">${(page-1)*PAGE_SIZE+index+1}</td><td>${esc(row.ma_ke_hoach)}</td><td>${esc(row.ten_san_pham)}</td>
+            <td><span class="b3-lot-value"></span></td><td>${statusBadge(row)}</td>
+            <td class="text-end">${esc(fmt(row.so_luong_cuon))}</td><td class="text-end">${esc(fmt(row.so_cuon_cat_le))}</td>
+            <td class="text-end">${esc(fmt(row.chieu_dai_lay))}</td><td class="text-end">${esc(markerPair(row.so_truoc_cat))}</td>
+            <td class="text-end">${esc(markerPair(row.so_da_cat))}</td><td class="text-end">${esc(markerPair(row.so_con_lai))}</td></tr>`;
+    }).join('');
+    if(rows.some(row=>row.lot)){
+        body.querySelectorAll('.b3-lot-value').forEach((element,index)=>{
+            const lot=fmt(rows[index].lot);
+            element.textContent=lot;
+            if(lot)element.title=lot;
+        });
+    }
+    const empty=node('empty-state');
+    if(empty){
+        empty.hidden=rows.length>0||!state.hasPlanScope();
+        empty.textContent=completed?'Chưa có công việc đã thực hiện.':'Không còn công việc cần thực hiện.';
+    }
+    const pagination=node('pagination');
+    if(pagination)pagination.hidden=lastPage<=1;
+    renderPagination(node,page,lastPage,completed);
+}
+function bindPagination(){
+    for(const completed of [false,true]){
+        const prefix=completed?'completed-':'';
+        const currentPage=()=>completed?completedPage.page:state.page;
+        $('#'+prefix+'mobile-prev')?.addEventListener('click',()=>go(currentPage()-1,completed));
+        $('#'+prefix+'mobile-next')?.addEventListener('click',()=>go(currentPage()+1,completed));
+    }
+    $('#completed-worklist')?.addEventListener('toggle',event=>{
+        if(event.currentTarget.open && !completedPage.loaded && !completedPage.loading){
+            return loadCompletedPage(completedPage.page);
+        }
+    });
+}
+function renderPagination(node,page,lastPage,completed){
+    const host=node('desktop-pagination');
+    if(host){
+        host.innerHTML='';
+        for(let i=1;i<=lastPage;i++){
+            const button=document.createElement('button');
+            button.type='button';button.className='page-number'+(i===page?' active':'');
+            if(i===page)button.setAttribute('aria-current','page');
+            button.textContent=i;button.onclick=()=>go(i,completed);host.appendChild(button);
+        }
+    }
+    const label=node('mobile-page-label'),prev=node('mobile-prev'),next=node('mobile-next');
+    if(label)label.textContent=`Trang ${page}/${lastPage}`;
+    if(prev)prev.disabled=page<=1;
+    if(next)next.disabled=page>=lastPage;
+}
+function go(page,completed=false){
+    const current=completed?completedPage.page:state.page;
+    const last=completed?completedPage.last_page:state.worklistLastPage;
+    const loading=completed?completedPage.loading:state.worklistLoading;
+    if(loading||page===current||page<1||page>last||!state.hasPlanScope())return;
+    return completed?loadCompletedPage(page):loadPendingPage(page);
+}
+
 function updateQrControls(){
     const allowed=typeof state.canScan==='function'&&state.canScan();
     const button=$('#open-qr'),checkbox=$('#continuous-scan'),guidance=$('#b3-qr-guidance');

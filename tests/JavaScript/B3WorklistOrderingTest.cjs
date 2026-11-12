@@ -6,72 +6,99 @@ const vm = require('node:vm');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 
-function harness(rows) {
-  const nodes = {'plan-table-body': {}, 'result-summary': {}};
+function harness() {
+  const nodes = {'plan-table-body': {}, 'completed-plan-table-body': {}, 'result-summary': {},
+    'pending-worklist': {open:true},
+    'completed-worklist': {open:false, addEventListener(_, handler) {this.toggle = handler;}}};
   const document = {addEventListener() {}, querySelector: selector => nodes[selector.slice(1)] || null};
   const sandbox = {window: {}, document, setTimeout, clearTimeout};
+  const calls = [];
+  let totals = {pending:12, completed:13};
+  function result(section, requestedPage) {
+    const total = totals[section], last_page = Math.max(1, Math.ceil(total/10));
+    const page = Math.min(requestedPage,last_page);
+    const rows = Array.from({length:Math.min(10,total-(page-1)*10)}, (_,index) => ({
+      ma_ke_hoach: section + '-' + (index + 1 + (page-1)*10), completed:section === 'completed',
+      tinh_trang:section === 'completed' ? 'Đã thực hiện' : 'Đang thực hiện',
+    }));
+    return {rows,page,last_page,total};
+  }
+  let respond = async (section,page) => result(section,page);
+  sandbox.window.B3Api = {
+    allWorklist: async (section,page) => {calls.push([section,page]);return respond(section,page);},
+    worklist: async (planId,section,page) => {calls.push([section,page,planId]);return result(section,page);},
+  };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'public/js/cat-day/b3-state.js'), 'utf8'), sandbox);
-  let response = rows;
-  sandbox.window.B3Api = {allWorklist: async () => ({rows: response})};
   const source = fs.readFileSync(path.join(root, 'public/js/cat-day/cat-day-ui.js'), 'utf8');
-  vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.worklistTest={changePlanScope,loadWorklist,go};})();'), sandbox);
-  return {state: sandbox.window.B3State, api: sandbox.worklistTest, nodes, respond: rows => {response = rows;}};
+  vm.runInNewContext(source.replace(/\}\)\(\);\s*$/, 'globalThis.worklistTest={changePlanScope,loadWorklist,go,bindPagination};})();'), sandbox);
+  sandbox.worklistTest.bindPagination();
+  const panel = nodes['completed-worklist'];
+  return {state:sandbox.window.B3State, api:sandbox.worklistTest, nodes, calls, result,
+    setTotals: value=>{totals=value;}, respondWith: value=>{respond=value;},
+    open:()=>{panel.open=true;return panel.toggle({currentTarget:panel});}, close:()=>{panel.open=false;},
+  };
 }
 
-function row(id, status, product, plan, completed = false) {
-  return {work_id: id, tinh_trang: status, ten_san_pham: product, ma_ke_hoach: plan,
-    completed, row_type: completed ? 'CUT_DONE' : 'FULL_CUT', chieu_dai_lay: 100};
-}
+test('history is lazy and page navigation requests only the selected table page', async () => {
+  const h = harness();
+  await h.api.changePlanScope(null,true);
+  assert.deepEqual(h.calls,[['pending',1]]);
+  assert.equal(h.nodes['completed-worklist'].open,false);
+  assert.equal((h.nodes['plan-table-body'].innerHTML.match(/<tr>/g)||[]).length,10);
 
-test('first load sorts all rows by status, Vietnamese product name and numeric plan before pagination', async () => {
-  const data = [
-    row('done', 'Hoàn thành (20/20)', 'A', '1', true),
-    row('waiting-10', 'Chưa thực hiện', 'A', 'KH10'),
-    row('active-b', 'Đang thực hiện', 'B', '1'),
-    row('active-10', 'Đang thực hiện (3/20)', 'A', '10'),
-    row('waiting-2', 'Chưa thực hiện', 'a', 'KH2'),
-    row('active-2', 'Đang thực hiện', 'a', '2'),
-    ...Array.from({length: 7}, (_, i) => row('extra-' + i, 'Chưa thực hiện', 'Z', String(i))),
-  ];
-  const h = harness(data);
-  await h.api.changePlanScope(null, true);
-  assert.deepEqual(Array.from(h.state.worklist, r => r.work_id), [
-    'active-2', 'active-10', 'active-b', 'waiting-2', 'waiting-10',
-    ...Array.from({length: 7}, (_, i) => 'extra-' + i), 'done',
-  ]);
-  const firstPage = h.nodes['plan-table-body'].innerHTML;
-  assert.equal((firstPage.match(/<tr>/g) || []).length, 10);
-  assert.doesNotMatch(firstPage, /20\/20/);
-  h.api.go(2);
-  assert.match(h.nodes['plan-table-body'].innerHTML, /20\/20/);
-  assert.equal(data[0].work_id, 'done', 'sorting does not mutate the API response');
+  await h.api.go(2);
+  assert.match(h.nodes['plan-table-body'].innerHTML,/text-end">11<\/td><td>pending-11/);
+  await h.open();
+  await h.api.go(2,true);
+  assert.deepEqual(h.calls,[['pending',1],['pending',2],['completed',1],['completed',2]]);
+  assert.match(h.nodes['completed-plan-table-body'].innerHTML,/text-end">11<\/td><td>completed-11/);
+  assert.equal(h.state.page,2);
 });
 
-test('refresh after saving reorders changed statuses and renders yellow, white and green badges', async () => {
-  const data = [
-    row('running', 'Đang thực hiện (3/20)', 'C', '2'),
-    row('waiting', 'Chưa thực hiện', 'A', '10'),
-    row('finished', 'Đã thực hiện', 'B', '1', true),
-  ];
-  const h = harness(data);
-  await h.api.changePlanScope(null, true);
-  let html = h.nodes['plan-table-body'].innerHTML;
-  assert.match(html, /class="badge b3-status-badge b3-status-progress"[^>]*>Đang thực hiện \(3\/20\)<\/span>/);
-  assert.match(html, /class="badge b3-status-badge b3-status-pending"[^>]*>Chưa thực hiện<\/span>/);
-  assert.match(html, /class="badge b3-status-badge b3-status-done"[^>]*>Đã thực hiện<\/span>/);
-  h.respond([{...data[0], completed: true, tinh_trang: 'Hoàn thành (20/20)'}, data[1], data[2]]);
+test('save refreshes the visible pages and delays history refresh while collapsed', async () => {
+  const h = harness();
+  await h.api.changePlanScope(null,true);
+  await h.api.go(2);
+  await h.open();
+  h.setTotals({pending:9, completed:16});
   await h.api.loadWorklist();
-  assert.deepEqual(Array.from(h.state.worklist, r => r.work_id), ['waiting', 'finished', 'running']);
-  html = h.nodes['plan-table-body'].innerHTML;
-  assert.match(html, /b3-status-done"[^>]*>Đã thực hiện \(20\/20\)<\/span>/);
-  assert.equal((html.match(/<td(?:\s[^>]*)?>/g) || []).length, 27, 'nine columns remain for each row');
+  assert.deepEqual(h.calls.slice(-2),[['completed',1],['pending',2]]);
+  assert.equal(h.state.page,1);
+
+  h.close();
+  await h.api.loadWorklist();
+  assert.deepEqual(h.calls.slice(-1),[['pending',1]]);
+  await h.open();
+  assert.deepEqual(h.calls.slice(-1),[['completed',1]]);
 });
 
-test('product collation places Vietnamese Đ before E and sorting ties retain their prior order', async () => {
-  const h = harness([
-    row('e', 'Chưa thực hiện', 'E', '1'), row('d1', 'Chưa thực hiện', 'Đ', '1'),
-    row('d2', 'Chưa thực hiện', 'đ', '1'),
-  ]);
-  await h.api.changePlanScope(null, true);
-  assert.deepEqual(Array.from(h.state.worklist, r => r.work_id), ['d1', 'd2', 'e']);
+test('a history response from the previous scope is discarded', async () => {
+  const h = harness();
+  await h.api.changePlanScope(null,true);
+  let resolveHistory;
+  h.respondWith(()=>new Promise(resolve=>{resolveHistory=resolve;}));
+  const request = h.open();
+  await h.api.changePlanScope({id:5,ma_ke_hoach:'KH5'},false);
+  resolveHistory(h.result('completed',1));
+  await request;
+  assert.equal(h.nodes['completed-worklist'].open,false);
+  assert.equal(h.nodes['completed-plan-table-body'].innerHTML,'');
+  await h.open();
+  assert.deepEqual(h.calls.slice(-1),[['completed',1,5]]);
+});
+
+test('reopening retries a failed history refresh after save', async () => {
+  const h = harness();
+  await h.api.changePlanScope(null,true);
+  await h.open();
+  h.respondWith(async (section,page)=>{
+    if(section==='completed')throw Error('Offline');
+    return h.result(section,page);
+  });
+  await h.api.loadWorklist();
+  assert.deepEqual(h.calls.slice(-2),[['completed',1],['pending',1]]);
+  h.close();
+  h.respondWith(async (section,page)=>h.result(section,page));
+  await h.open();
+  assert.deepEqual(h.calls.slice(-1),[['completed',1]]);
 });

@@ -4,7 +4,7 @@
 
 Sau khi chọn mã kế hoạch hoặc bấm **Tìm toàn bộ kế hoạch**, bảng **Chưa/Đang thực hiện** mở sẵn và tải trang đầu. Bảng **Đã thực hiện** nằm bên dưới, thu gọn và tải trang đầu khi người dùng mở. Cả hai bảng có biểu tượng mở hoặc thu gọn ở bên phải tiêu đề.
 
-Thứ tự cột của cả hai bảng là **STT**, **Mã kế hoạch**, **Tên sản phẩm**, **Lot**, **Tình trạng**, **SL cuộn chẵn**, **Số cuộn cắt lẻ**, **Chiều dài lấy**, **Số trước cắt**, **Số đã cắt**, **Số còn lại**. Mỗi bảng có phân trang riêng, 10 dòng mỗi trang. STT bắt đầu từ 1 trong từng bảng và tiếp tục qua các trang, nên dòng đầu trang 2 có STT 11. Trên điện thoại, người dùng có thể vuốt ngang để xem các cột.
+Thứ tự cột của cả hai bảng là **STT**, **Mã kế hoạch**, **Tên sản phẩm**, **Lot**, **Tình trạng**, **SL cuộn chẵn**, **SL cắt lẻ**, **Chiều dài lấy**, **Số trước cắt**, **Số đã cắt**, **Số còn lại**. Mỗi bảng có phân trang riêng, 10 dòng mỗi trang. STT bắt đầu từ 1 trong từng bảng và tiếp tục qua các trang, nên dòng đầu trang 2 có STT 11. Trên điện thoại, người dùng có thể vuốt ngang để xem các cột.
 
 ## Quy tắc hiển thị
 
@@ -15,7 +15,7 @@ Thứ tự cột của cả hai bảng là **STT**, **Mã kế hoạch**, **Tên
 | Đã cắt từ cuộn chẵn hoặc cuộn lẻ | Nguyên văn `LichSuCat.MaQuetThucTe` của lần cắt | `SoDauTruoc - SoCuoiTruoc` | `SoDauCat - SoCuoiCat` | `SoDauSau - SoCuoiSau` |
 | Lấy nguyên cuộn | Trống | Trống | Trống | Trống |
 
-Ô Lot của dòng đã cắt hiển thị toàn bộ nội dung QR đã lưu, giữ dấu phân cách, mô tả và các phần còn lại. Nếu lịch sử thiếu QR hoặc thiếu một cặp mốc, ô tương ứng để trống. Mốc `0` hợp lệ và thứ tự hai mốc giữ theo dữ liệu đã lưu, kể cả chiều nghịch.
+Ô Lot của dòng đã cắt nhận toàn bộ nội dung QR đã lưu, giữ dấu phân cách, mô tả và các phần còn lại. Nếu nội dung vượt bề rộng ô, giao diện hiển thị dấu `…` ở cuối phần nhìn thấy. Giá trị đầy đủ được giữ trong ô. Nếu lịch sử thiếu QR hoặc thiếu một cặp mốc, ô tương ứng để trống. Mốc `0` hợp lệ và thứ tự hai mốc giữ theo dữ liệu đã lưu, kể cả chiều nghịch.
 
 Mỗi lần cắt đã lưu tạo một dòng. Ví dụ cuộn `0 - 500` cắt 150 m rồi 100 m. Lần thứ nhất hiện `0 - 500`, `500 - 350`, `0 - 350`. Lần thứ hai hiện `0 - 350`, `350 - 250`, `0 - 250`.
 

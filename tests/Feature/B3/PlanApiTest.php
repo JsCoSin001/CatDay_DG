@@ -49,13 +49,15 @@ class PlanApiTest extends TestCase
                 'MaQuetThucTe'=>'cuontp;ACTUAL;400;CUT;extra','NguoiThucHien'=>'u']);
         }
         $this->actingAs($this->user());
+        $section = $done ? 'completed' : 'pending';
         foreach (['/api/b3/plans/1/worklist', '/api/b3/worklist'] as $endpoint) {
-            $rows=$this->getJson($endpoint)->assertOk()->json('rows');
+            $rows=$this->getJson($endpoint.'?section='.$section)->assertOk()->json('rows');
             $this->assertCount(1,$rows);
             $this->assertSame($done,$rows[0]['completed']);
             $this->assertSame($expectedLot,$rows[0]['lot']);
-            $this->assertSame($done && $kind!=='take'?0:null,$rows[0]['so_dau']);
-            $this->assertSame($done && $kind!=='take'?100:null,$rows[0]['so_cuoi']);
+            $this->assertSame($kind === 'partial' || ($done && $kind === 'full') ? [0, 400] : null, $rows[0]['so_truoc_cat']);
+            $this->assertSame($done && $kind !== 'take' ? [0, 100] : null, $rows[0]['so_da_cat']);
+            $this->assertSame($done && $kind !== 'take' ? [100, 400] : null, $rows[0]['so_con_lai']);
         }
     }
 
@@ -120,8 +122,8 @@ class PlanApiTest extends TestCase
         $this->assertSame('Đang thực hiện (3/12)', $rows[0]['tinh_trang']);
         $this->assertSame('Đang thực hiện (1/5)', $rows[1]['tinh_trang']);
         $this->assertSame([null, null, 'LE-01', 'LE-02'], array_column($rows, 'lot'));
-        $this->assertSame([null, null, null, null], array_column($rows, 'so_dau'));
-        $this->assertSame([null, null, null, null], array_column($rows, 'so_cuoi'));
+        $this->assertSame([null, null, 100, 100], array_column($rows, 'so_dau'));
+        $this->assertSame([null, null, 500, 500], array_column($rows, 'so_cuoi'));
 
         $allRows = $this->getJson('/api/b3/worklist')->assertOk()->json('rows');
         $this->assertCount(5, $allRows);
