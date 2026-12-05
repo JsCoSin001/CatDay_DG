@@ -3,6 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Repositories\B3\SimplePlanRepository;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -37,7 +40,7 @@ class AuthController extends Controller
         auth()->login($user, false);
         $request->session()->regenerate();
 
-        return response()->json(['success' => true, 'csrf_token' => $request->session()->token(), 'user' => ['user_id' => $user->user_id, 'username' => $user->username, 'name' => $user->name]])->header('Cache-Control', 'no-store');
+        return response()->json(['success' => true, 'csrf_token' => $request->session()->token(), 'user' => ['user_id' => $user->user_id, 'username' => $user->username, 'name' => $user->name, 'can_simple_plan' => $this->canSimplePlan($user)]])->header('Cache-Control', 'no-store');
     }
 
     public function status(Request $request): JsonResponse
@@ -46,7 +49,14 @@ class AuthController extends Controller
         if (!$user || !(bool) $user->is_active) {
             return response()->json(['success'=>false,'error_code'=>'AUTH_REQUIRED','message'=>'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.','csrf_token'=>$request->session()->token()], 401)->header('Cache-Control', 'no-store');
         }
-        return response()->json(['success'=>true,'csrf_token'=>$request->session()->token(),'user'=>['user_id'=>$user->user_id,'username'=>$user->username,'name'=>$user->name]])->header('Cache-Control', 'no-store');
+        return response()->json(['success'=>true,'csrf_token'=>$request->session()->token(),'user'=>['user_id'=>$user->user_id,'username'=>$user->username,'name'=>$user->name,'can_simple_plan'=>$this->canSimplePlan($user)]])->header('Cache-Control', 'no-store');
+    }
+
+    private function canSimplePlan(User $user): bool
+    {
+        // Legacy/test databases without role tables must continue to support ordinary cutting.
+        if (!Schema::hasTable('roles') || !Schema::hasTable('user_roles')) return false;
+        return (new SimplePlanRepository(DB::connection()->getPdo()))->canPlan((int)$user->user_id);
     }
 
     public function changePassword(Request $request): JsonResponse

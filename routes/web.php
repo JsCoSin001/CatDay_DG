@@ -4,6 +4,7 @@ use App\Http\Controllers\B3\B3PageController;
 use App\Http\Controllers\B3\PlanController;
 use App\Http\Controllers\B3\ScanController;
 use App\Http\Controllers\B3\ExecutionController;
+use App\Http\Controllers\B3\SimplePlanController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', B3PageController::class)->name('b3.page');
@@ -21,4 +22,14 @@ Route::middleware(['b3.request-id','auth','active.user'])->group(function(){
  Route::post('/api/b3/execute/take-whole',[ExecutionController::class,'takeWhole']);
  Route::post('/api/b3/execute/cut',[ExecutionController::class,'cut']);
  Route::get('/api/b3/cut-session',[ExecutionController::class,'cutSession']);
+});
+
+// Create-only planning: independent of the existing execution/ownership endpoints.
+Route::get('/b3/simple-plan',[SimplePlanController::class,'page'])->name('b3.simple-plan');
+Route::prefix('/api/b3/simple-plan')->middleware(['b3.request-id','auth','active.user'])->group(function(){
+    Route::post('/import',[SimplePlanController::class,'import'])->middleware('throttle:20,1');
+    Route::post('/status',[SimplePlanController::class,'status']);
+    Route::post('/details',[SimplePlanController::class,'details']);
+    Route::post('/inventory',[SimplePlanController::class,'inventory']);
+    Route::post('/save',[SimplePlanController::class,'save']);
 });

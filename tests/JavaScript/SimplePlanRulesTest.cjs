@@ -1,0 +1,10 @@
+'use strict';
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('fs');const path=require('path');const vm=require('vm');
+const root=path.resolve(__dirname,'../..');
+const file=path.join(root,'public/js/cat-day/simple-plan-rules.js');
+const sandbox={window:{}};if(fs.existsSync(file))vm.runInNewContext(fs.readFileSync(file,'utf8'),sandbox);
+const rules=sandbox.window.SimplePlanRules;
+test('parser preserves separate cuts and B2 whitespace/trailing separators',()=>{assert.ok(rules);assert.equal(JSON.stringify(rules.cuts('100; 200;;')),'[100,200]');assert.equal(rules.cuts('100;;200'),null);assert.equal(rules.cuts('100.5'),null);});
+test('reserve full reel per group and whole reels, not cut meters',()=>{assert.ok(rules);const r=rules.full('2',['100;200','300'],500);assert.equal(r.required,4);assert.equal(r.meters,1600);assert.equal(rules.full('0',['500'],500),null);});
+test('partial totals and draft sharing per source',()=>{assert.ok(rules);const rows=[{product_id:1,row:8},{product_id:1,row:9},{product_id:2,row:10}];const drafts={8:{full:[{length:500,whole:'1',groups:['100']}],partial:[{id:7,cuts:'200'}]},9:{full:[{length:500,whole:'2',groups:[]}],partial:[{id:7,cuts:'100'}]},10:{full:[{length:500,whole:'9',groups:[]}],partial:[]}};const used=rules.otherUsage(rows,drafts,9);assert.equal(used.full[500],2);assert.equal(used.partial[7],200);});
+test('session progress independent of duplicate product codes and over demand allowed',()=>{assert.ok(rules);const p=rules.progress({8:[{meters:300,worker:'A'}]},8,1000);assert.equal(p.remaining,700);assert.equal(rules.progress({},9,500).remaining,500);assert.equal(rules.progress({8:[{meters:1100}]},8,1000).remaining,-100);});

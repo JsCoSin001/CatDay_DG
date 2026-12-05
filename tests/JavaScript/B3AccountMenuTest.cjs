@@ -35,7 +35,7 @@ function harness() {
   }
   const ids=['mobile-menu','mobile-menu-button','password-dialog','password-change-form','password-dialog-close',
     'password-dialog-cancel','password-dialog-save','password-current','password-new','password-confirm',
-    'password-change-error','app-screen','login-screen','desktop-account-name','login-password'];
+    'password-change-error','app-screen','login-screen','desktop-account-name','login-password','desktop-simple-plan-link','mobile-simple-plan-link'];
   for(const id of ids)nodes[id]=new FakeElement(id);
   const mobileLogout=new FakeElement('mobile-logout'),desktopLogout=new FakeElement('desktop-logout');
   const mobilePassword=new FakeElement('mobile-password'),desktopPassword=new FakeElement('desktop-password');
@@ -152,3 +152,15 @@ test('failed logout does not pretend the server ended the session',async()=>{
   await click(h.desktopLogout);
   assert.equal(h.state.user.username,'worker');
 });
+
+ test('simple plan link follows server role flag on desktop and mobile',()=>{
+   const h=harness();
+   h.api.showApp({username:'planner',can_simple_plan:true});
+   assert.equal(h.nodes['desktop-simple-plan-link'].hidden,false);
+   assert.equal(h.nodes['mobile-simple-plan-link'].hidden,false);
+   h.api.showApp({username:'worker',can_simple_plan:false});
+   assert.equal(h.nodes['desktop-simple-plan-link'].hidden,true);
+   assert.equal(h.nodes['mobile-simple-plan-link'].hidden,true);
+   h.api.showApp({username:'planner',can_simple_plan:true});h.api.showLogin();
+   assert.equal(h.nodes['desktop-simple-plan-link'].hidden,true);
+ });

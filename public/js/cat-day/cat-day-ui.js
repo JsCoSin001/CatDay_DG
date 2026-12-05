@@ -243,11 +243,13 @@ function showLogin(){
     closeMobileMenu();closePasswordDialog({force:true,restoreFocus:false});
     const password=$('#login-password');if(password)password.value='';
     popupClearAll();closeResultPage({force:true});state.user=null;updateQrControls();
+    for(const id of ['#desktop-simple-plan-link','#mobile-simple-plan-link']){const link=$(id);if(link)link.hidden=true;}
     $('#login-screen')?.classList.remove('d-none');$('#app-screen')?.classList.add('d-none');
 }
 function showApp(user){
     closeMobileMenu();closePasswordDialog({force:true,restoreFocus:false});
     popupClearAll();state.user=user;updateQrControls();
+    for(const id of ['#desktop-simple-plan-link','#mobile-simple-plan-link']){const link=$(id);if(link)link.hidden=user.can_simple_plan!==true;}
     $('#login-screen')?.classList.add('d-none');$('#app-screen')?.classList.remove('d-none');
     const label=$('#desktop-account-name');if(label)label.textContent=user.name||user.username;
 }

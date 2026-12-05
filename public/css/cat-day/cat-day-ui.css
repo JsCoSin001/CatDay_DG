@@ -1167,3 +1167,8 @@ body.b3-result-open { min-height: 0; overscroll-behavior: none; }
 .qr-continuous-check input:disabled { opacity: .65; }
 .b3-qr-guidance { margin: 8px 0 0; color: #68778e; font-size: .83rem; }
 .b3-qr-guidance[hidden] { display: none !important; }
+
+.simple-plan-link { text-decoration:none; color:#174675; }
+.simple-plan-link[hidden] { display:none !important; }
+.mobile-menu .simple-plan-link { display:block; padding:12px 16px; color:#263f62; font-weight:600; }
+.mobile-menu .simple-plan-link:hover { background:#edf3f9; }

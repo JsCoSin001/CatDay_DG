@@ -51,6 +51,7 @@
 
                 <div class="desktop-account">
                     <span class="account-name" id="desktop-account-name">Người dùng</span>
+                    <a href="{{ route('b3.simple-plan') }}" id="desktop-simple-plan-link" class="logout-link simple-plan-link" data-simple-plan-link hidden>Lập kế hoạch cắt dây</a>
                     <button type="button" class="logout-link" data-action="change-password">Đổi mật khẩu</button>
                     <button type="button" class="logout-link" data-action="logout">Đăng xuất</button>
                 </div>
@@ -67,6 +68,7 @@
                         <span aria-hidden="true">⋮</span>
                     </button>
                     <div id="mobile-menu" class="mobile-menu" hidden>
+                        <a href="{{ route('b3.simple-plan') }}" id="mobile-simple-plan-link" class="simple-plan-link" data-simple-plan-link hidden>Lập kế hoạch cắt dây</a>
                         <button type="button" data-action="change-password">Đổi mật khẩu</button>
                         <button type="button" data-action="logout">Đăng xuất</button>
                     </div>
