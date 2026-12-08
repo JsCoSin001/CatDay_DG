@@ -1,0 +1,4 @@
+Original files unchanged: 177
+Modified original file: routes/web.php (one route)
+Omitted sensitive configuration: .env.launcher-backup
+Original ZIP not modified.

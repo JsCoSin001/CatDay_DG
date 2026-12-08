@@ -1,0 +1,26 @@
+PASS full forward
+PASS full reverse
+PASS full negative start rejected
+PASS unset direction rejected
+PASS forward after 200 m
+PASS reverse after 200 m
+PASS partial uses current markers
+PASS partial reverse
+PASS partial empty rejected
+PASS cut over remaining rejected
+PASS zero cut rejected
+PASS exact remaining accepted
+PASS B2 parser
+PASS empty parser
+PASS reject 100;;200
+PASS reject 100,200
+PASS reject 100.5
+PASS reject 100;0
+PASS reject -1
+PASS reject 2147483648
+PASS reject 2147483647;1
+PASS positive prefix
+PASS zero whole accepted
+PASS negative whole rejected
+PASS safe markers
+25 checks passed

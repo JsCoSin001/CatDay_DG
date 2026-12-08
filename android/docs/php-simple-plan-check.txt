@@ -1,0 +1,14 @@
+PASS parser B2
+PASS reject 100;;200 (PLAN_INVALID)
+PASS reject 100,200 (PLAN_INVALID)
+PASS reject 100.5 (PLAN_INVALID)
+PASS reject 100;0 (PLAN_INVALID)
+PASS reject -1 (PLAN_INVALID)
+PASS reject 2147483648 (PLAN_INVALID)
+PASS literal suffix
+PASS suffix formatting
+PASS suffix too small (STALE_SUFFIX)
+PASS duplicate material retained
+PASS order
+PASS one order only (EXCEL_INVALID)
+PASS fractional quantity rejected (EXCEL_INVALID)

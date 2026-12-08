@@ -1,0 +1,295 @@
+package vn.catday.dg
+
+import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.*
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import org.json.JSONArray
+import java.util.UUID
+
+class FullDraft(val stock: JSONObject) {
+    var whole by mutableStateOf("")
+    val groups = mutableStateListOf("")
+    val length get() = stock.getLong("length")
+    val count get() = (Rules.integer(whole.ifBlank { "0" },0) ?: 0) + groups.count { (Rules.cuts(it)?.size ?: 0)>0 }
+    val meters get() = (Rules.integer(whole.ifBlank { "0" },0) ?: 0)*length + groups.sumOf { Rules.cuts(it)?.sum() ?: 0 }
+    val valid get() = Rules.integer(whole.ifBlank { "0" },0)!=null && groups.all { (Rules.cuts(it)?.sum() ?: Long.MAX_VALUE)<length }
+}
+class PartialDraft(val stock: JSONObject) {
+    var cuts by mutableStateOf("")
+    val id get() = stock.getLong("id")
+    val meters get() = Rules.cuts(cuts)?.sum() ?: 0
+}
+class MaterialDraft(val row: JSONObject, stock: JSONObject) {
+    val full = stock.items("full").map(::FullDraft)
+    val partial = stock.items("partial").map(::PartialDraft)
+    var chosenPartial by mutableStateOf<Long?>(null)
+    val total get() = full.sumOf { it.meters } + partial.sumOf { it.meters }
+    val number get() = row.getInt("row")
+    val product get() = row.getLong("product_id")
+}
+class AppModel(app: Application): AndroidViewModel(app) {
+    private val api = Api(BuildConfig.SERVER_URL)
+    private val journal = Journal(app)
+    var screen by mutableStateOf("01"); private set
+    var busy by mutableStateOf(false); private set
+    var message by mutableStateOf(""); private set
+    var messageGood by mutableStateOf(false); private set
+    var user by mutableStateOf<JSONObject?>(null); private set
+    var passwordOpen by mutableStateOf(false)
+    var pending by mutableStateOf<JSONObject?>(null); private set
+    private var journalFault = false
+    val planner get() = user?.optBoolean("can_simple_plan") == true
+    var plans by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    var planId by mutableStateOf<Long?>(null); private set
+    var scopeChosen by mutableStateOf(false); private set
+    var search by mutableStateOf("")
+    var section by mutableStateOf("pending"); private set
+    var page by mutableStateOf(1); private set
+    var lastPage by mutableStateOf(1); private set
+    var count by mutableStateOf(0); private set
+    var worklist by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    var continuous by mutableStateOf(true)
+    var scan by mutableStateOf<JSONObject?>(null); private set
+    var context by mutableStateOf<JSONObject?>(null); private set
+    var group by mutableStateOf<JSONObject?>(null); private set
+    var detail by mutableStateOf<JSONObject?>(null); private set
+    var markers by mutableStateOf<Rules.Markers?>(null); private set
+    var firstEnd by mutableStateOf("")
+    var firstDirection by mutableStateOf(0)
+    var lastCut by mutableStateOf(0L); private set
+    var lastAfter by mutableStateOf<Long?>(null); private set
+    val source get()=scan?.optJSONObject("source")
+    val isPartial get()=source?.s("source_type")=="CUON_LE"
+    val item get()=context?.optJSONObject("item")
+    val groups get()=context?.items("groups").orEmpty()
+    val actions get()=context?.optJSONArray("available_actions")?.let { a->(0 until a.length()).map{a.getString(it)} }.orEmpty()
+    val cutLength get()=detail?.optLong("ChieuDaiCanCat") ?: 0L
+    val scanAllowed get()=scopeChosen && section=="pending" && worklist.isNotEmpty() && !busy && pending==null && !journalFault
+    var imported by mutableStateOf<JSONObject?>(null); private set
+    private var importToken=""
+    var workers by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    var workerId by mutableStateOf<Long?>(null)
+    var suffix by mutableStateOf("")
+    var minimum by mutableStateOf(1L); private set
+    var note by mutableStateOf("")
+    var existing by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    var existingDetails by mutableStateOf<List<JSONObject>>(emptyList()); private set
+    var acknowledged by mutableStateOf(false)
+    var existingOpen by mutableStateOf(false)
+    var materialNumber by mutableStateOf<Int?>(null); private set
+    val drafts=mutableStateMapOf<Int,MaterialDraft>()
+    val materials get()=imported?.items("rows").orEmpty()
+    val total get()=drafts.values.sumOf { it.total }
+    val selectedMaterial get()=materialNumber?.let { drafts[it] }
+    var confirmPlan by mutableStateOf(false)
+    init { try { pending=journal.read() } catch(_:Exception){journalFault=true;notice("Không đọc được nhật ký giao dịch. Không thực hiện ghi dữ liệu trước khi quản trị kiểm tra.") } }
+    private fun notice(text:String, good:Boolean=false){message=text;messageGood=good}
+    fun clearMessage(){message=""}
+    private fun show(id:String){screen=id}
+    private suspend fun request(path:String,data:JSONObject?=null,query:Map<String,String> = emptyMap())=withContext(Dispatchers.IO){api.call(path,data,query)}
+    private fun run(block:suspend ()->Unit){
+        if(busy)return
+        busy=true; message=""
+        viewModelScope.launch {
+            try { block() } catch(e:Exception){
+                if(e is kotlinx.coroutines.CancellationException) throw e
+                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { api.clear(); user=null;passwordOpen=false;clearPlanning();show("01") } else if(pending!=null && user!=null) show("11")
+                notice(if(e is ApiError || e is IllegalArgumentException) e.message.orEmpty() else "Không thể xử lý yêu cầu. Kiểm tra kết nối hoặc liên hệ quản trị.")
+            } finally { busy=false }
+        }
+    }
+    fun login(name:String,password:String)=run {
+        require(name.isNotBlank() && password.isNotEmpty()){ "Vui lòng nhập tài khoản và mật khẩu." }
+        user=withContext(Dispatchers.IO){api.login(name.trim(),password)}
+        resetScope();clearPlanning()
+        if(pending!=null || journalFault){ show("11");notice("Có giao dịch chưa xác minh. Vui lòng kiểm tra trước khi tiếp tục.") }
+        else if(planner)show("02") else {show("03");loadPlans()}
+    }
+    fun logout()=run {
+        try {request("logout",obj())} finally {api.clear();user=null;passwordOpen=false;resetScope();clearPlanning();show("01")}
+    }
+    fun password(old:String,new:String,again:String)=run {
+        require(old.isNotEmpty()){ "Vui lòng nhập mật khẩu hiện tại." }
+        require(new.length>=8 && new.toByteArray().size<=72){ "Mật khẩu mới cần từ 8 ký tự, không vượt quá 72 byte." }
+        require(new==again && old!=new){ "Mật khẩu xác nhận không khớp hoặc trùng mật khẩu cũ." }
+        val r=request("api/account/password",obj("current_password" to old,"new_password" to new,"new_password_confirmation" to again));passwordOpen=false;clearPlanning();notice(r.s("message"),true)
+    }
+    private fun resetScope(){planId=null;scopeChosen=false;plans=emptyList();worklist=emptyList();search="";section="pending";page=1;lastPage=1;count=0;resetReel()}
+    private fun resetReel(){scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
+    private fun clearPlanning(){imported=null;importToken="";workers=emptyList();workerId=null;suffix="";note="";minimum=1;existing=emptyList();existingDetails=emptyList();acknowledged=false;existingOpen=false;materialNumber=null;drafts.clear();confirmPlan=false}
+    private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1","q" to search)).items("plans")}
+    fun openB3()=run{resetScope();show("03");loadPlans()}
+    fun searchPlans()=run{loadPlans()}
+    private suspend fun loadWorklist(){
+        if(!scopeChosen)return
+        val path=planId?.let{"api/b3/plans/$it/worklist"}?:"api/b3/worklist"
+        val j=request(path,query=mapOf("section" to section,"page" to page.toString()));worklist=j.items("rows");page=j.optInt("page",1);lastPage=j.optInt("last_page",1);count=j.optInt("total",0)
+    }
+    fun choosePlan(id:Long?)=run{scopeChosen=false;worklist=emptyList();planId=id;section="pending";page=1;scopeChosen=true;try{loadWorklist()}catch(e:Exception){scopeChosen=false;throw e}}
+    fun chooseSection(s:String)=run{section=s;page=1;worklist=emptyList();loadWorklist()}
+    fun changePage(n:Int)=run{page=n.coerceIn(1,lastPage);worklist=emptyList();loadWorklist()}
+    fun openScan(){if(scanAllowed){resetReel();show("04");clearMessage()}}
+    fun resolve(raw:String)=run{
+        require(screen=="04" && scopeChosen && pending==null && !journalFault){"Chưa thể quét QR."}
+        require(raw.isNotBlank() && raw.length<=2000){"Mã QR không hợp lệ."}
+        val r=request("api/b3/scan/resolve",obj("raw_qr" to raw.trim(),"ke_hoach_id" to planId));scan=r
+        context=r.optJSONObject("selected_context");group=null;detail=null;show("05")
+        context?.let { if(actions.size==1) chooseActionInternal(actions[0]) }
+    }
+    fun chooseContext(c:JSONObject){if(!busy){context=c;group=null;detail=null; if(actions.size==1)chooseActionInternal(actions[0])}}
+    fun chooseAction(action:String){if(!busy && action in actions)chooseActionInternal(action)}
+    private fun chooseActionInternal(action:String){
+        if(action=="TAKE_WHOLE_REEL"){show("06");return}
+        if(isPartial){val p=source!!.o("partial");markers=Rules.partialMarkers(p.getLong("SoDau"),p.getLong("SoCuoi"));show("07B")}
+        else{firstEnd="";firstDirection=0;markers=null;show("07A")}
+    }
+    fun confirmReel(){
+        if(busy)return
+        if(!isPartial)markers=Rules.fullMarkers(source?.optLong("chieu_dai_1cuon")?:0,Rules.marker(firstEnd),firstDirection)
+        if(markers==null){notice("Thông số cuộn không hợp lệ. Kiểm tra số cuối và chiều cuộn.");return}
+        selectGroupInternal(groups.singleOrNull());show("08");clearMessage()
+    }
+    private fun selectGroupInternal(g:JSONObject?){group=g;detail=null;val available=g?.items("details")?.filter{eligible(it)}.orEmpty();if(available.size==1)detail=available[0]}
+    fun chooseGroup(g:JSONObject){if(!busy)selectGroupInternal(g)}
+    fun eligible(d:JSONObject)=d.optInt("done")==0 && d.optBoolean("selectable",true) && (markers?.after(d.optLong("ChieuDaiCanCat"))!=null)
+    fun chooseDetail(d:JSONObject){if(!busy && eligible(d))detail=d}
+    private fun payload():JSONObject = obj("raw_qr" to source!!.s("raw_qr"),"ke_hoach_id" to context!!.o("plan").getLong("id"),"ke_hoach_hang_id" to item!!.getLong("id"),"operation_token" to UUID.randomUUID().toString())
+    private suspend fun remember(kind:String,body:JSONObject){
+        check(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
+        val j=obj("kind" to kind,"server" to api.base,"user_id" to user!!.getLong("user_id"),"payload" to body)
+        withContext(Dispatchers.IO){journal.write(j)};pending=j
+    }
+    private suspend fun clearPending(){withContext(Dispatchers.IO){journal.clear()};pending=null}
+    private fun knownRejected(e:Exception)=e is ApiError && e.status in setOf(400,401,403,404,409,419,422,429) && e.code !in listOf("BAD_RESPONSE","DUPLICATE_REQUEST","OPERATION_CANCELLED")
+    private suspend fun write(kind:String,path:String,body:JSONObject):JSONObject?{
+        remember(kind,body)
+        return try{request(path,body)}catch(e:Exception){
+            if(e is kotlinx.coroutines.CancellationException)throw e
+            if(knownRejected(e)){clearPending();throw e}
+            show("11");notice("Chưa xác định kết quả lưu. Không thực hiện thêm thao tác trước khi xác minh.");null
+        }
+    }
+    fun saveWhole()=run{
+        require("TAKE_WHOLE_REEL" in actions){"Không có quyền lấy nguyên cuộn này."}
+        val body=payload().put("quy_cach_cuon_chan_id",item!!.getLong("quy_cach_id"))
+        val r=write("TAKE","api/b3/execute/take-whole",body)?:return@run
+        require(r.optBoolean("success")){"Chưa xác định kết quả."};clearPending();returnAfterWhole();notice("Đã lưu lấy nguyên cuộn.",true)
+    }
+    private suspend fun returnAfterWhole(){resetReel();show("03");worklist=emptyList();loadWorklist();if(continuous && scanAllowedAfterLoad())show("04")}
+    private fun scanAllowedAfterLoad()=scopeChosen && section=="pending" && worklist.isNotEmpty() && pending==null
+    fun saveCut()=run {
+        val d=detail;val g=group;val m=markers
+        require(d!=null && g!=null && m!=null && eligible(d)){"Chọn nhóm và đoạn cắt hợp lệ."}
+        val v=scan!!.s("source_version");require(v.isNotBlank()){ "Thiếu phiên bản dữ liệu nguồn. Quét lại." }
+        val body=payload().put("group_id",g.getLong("id")).put("detail_id",d.getLong("id")).put("source_version",v).put("expected_cut_length",d.getLong("ChieuDaiCanCat"))
+        // Cuộn lẻ: tuyệt đối không gửi thông số điều chỉnh, kể cả lần cắt liên tục.
+        if(!isPartial){body.put("end_value",m.end);body.put("direction",m.direction)}
+        val r=write("CUT","api/b3/execute/cut",body)?:return@run
+        applyCut(r.o("cut_session"),body);clearPending();if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m.",true)
+    }
+    private fun applyCut(s:JSONObject,body:JSONObject){
+        require(s.s("operation_status")=="SAVED" && s.o("last_operation").s("operation_token")==body.s("operation_token")){"Chưa xác minh được giao dịch đã lưu."}
+        lastCut=s.o("last_operation").getLong("cut_length");lastAfter=s.o("last_operation").getLong("end_after")
+        scan=obj("source" to s.o("source"),"source_version" to s.s("source_version"));context=s.o("context")
+        markers=if(s.isNull("current_start") || s.isNull("current_end"))null else Rules.partialMarkers(s.getLong("current_start"),s.getLong("current_end"))
+        if(s.optBoolean("active") && markers!=null){selectGroupInternal(groups.singleOrNull());show("09")}
+        else{worklist=emptyList();show("03")}
+    }
+    fun recover()=run {
+        require(!journalFault){"Nhật ký bị lỗi. Liên hệ quản trị, không xóa dữ liệu ứng dụng."}
+        val j = pending
+        if (j == null) {
+            show(if (planner) "02" else "03")
+            return@run
+        }
+        require(j.s("server")==api.base && j.getLong("user_id")==user?.optLong("user_id")){"Cần đăng nhập lại đúng tài khoản và máy chủ của giao dịch."}
+        val b=j.o("payload")
+        if(j.s("kind")=="PLAN") {notice("Chưa xác định kết quả lưu kế hoạch. Quản trị cần đối chiếu mã ${b.s("expected_code")} trên hệ thống Web. Không gửi lại tự động.");return@run}
+        val q=mapOf("raw_qr" to b.s("raw_qr"),"ke_hoach_id" to b.s("ke_hoach_id"),"ke_hoach_hang_id" to b.s("ke_hoach_hang_id"))
+        val r=request("api/b3/operations/${b.s("operation_token")}",query=q)
+        when(r.s("operation_status")){
+            "SAVED"->{
+                if(j.s("kind")=="CUT"){
+                    val s=request("api/b3/cut-session",query=q+mapOf("group_id" to b.s("group_id"),"detail_id" to b.s("detail_id"),"operation_token" to b.s("operation_token"))).o("cut_session")
+                    planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;applyCut(s,b);clearPending();loadPlans();if(screen=="03")loadWorklist()
+                }else{clearPending();planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;show("03");loadPlans();loadWorklist()}
+                notice("Máy chủ xác nhận giao dịch đã lưu.",true)
+            }
+            "CANCELLED"->{clearPending();resetScope();show("03");loadPlans();notice("Giao dịch đã bị hủy tại B2. Vui lòng chọn lại kế hoạch.")}
+            else->notice("Chưa tìm thấy giao dịch. Không tự động gửi lại; cần đối chiếu hiện trạng thực tế trước khi tiếp tục.")
+        }
+    }
+    fun finishReel()=run{require(pending==null){"Giao dịch chưa xác minh."};resetReel();show("03");worklist=emptyList();loadWorklist()}
+    fun openPlanning(){if(planner && !busy && pending==null && !journalFault){clearPlanning();show("12A")}}
+    fun importExcel(uri:Uri)=run {
+        require(planner){"Không có quyền lập kế hoạch."}
+        val result=withContext(Dispatchers.IO){
+            val resolver=getApplication<Application>().contentResolver
+            val name=resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{if(it.moveToFirst())it.getString(0) else null}?:"DonHang.xlsx"
+            require(name.endsWith(".xlsx",true)){"Vui lòng chọn file .xlsx."}
+            val bytes=resolver.openInputStream(uri)?.use{ stream->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(8192);while(true){val n=stream.read(buf);if(n<0)break;require(out.size()+n<=8*1024*1024){"File vượt 8 MB."};out.write(buf,0,n)};out.toByteArray()}?:throw IllegalArgumentException("Không đọc được file.")
+            api.excel(name,bytes)
+        }
+        val token=result.s("token");require(token.isNotBlank()){ "Thiếu phiên Excel." }
+        val status=request("api/b3/simple-plan/status",obj("token" to token))
+        clearPlanning();imported=result.o("order");importToken=token;workers=status.items("workers");minimum=status.getLong("minimum");suffix=minimum.toString().padStart(2,'0');existing=status.items("existing");acknowledged=existing.isEmpty();show("12B");existingOpen=existing.isNotEmpty()
+    }
+    fun loadExisting()=run{existingDetails=request("api/b3/simple-plan/details",obj("token" to importToken)).items("plans")}
+    fun chooseMaterial(row:Int)=run {
+        val r=materials.firstOrNull{it.getInt("row")==row}?:throw IllegalArgumentException("Vật tư không hợp lệ.")
+        val j=request("api/b3/simple-plan/inventory",obj("token" to importToken,"row" to row));require(j.o("product").getLong("product_id")==r.getLong("product_id")){"Mã vật tư thay đổi. Nhập lại Excel."}
+        val previous=drafts[row];val current=MaterialDraft(r,j.o("stock"))
+        if(previous!=null){
+            val missingFull=previous.full.any { old->old.count>0 && current.full.none { it.length==old.length } }
+            val missingPartial=previous.partial.any { old->old.cuts.isNotBlank() && current.partial.none { it.id==old.id } }
+            require(!missingFull && !missingPartial){"Nguồn dây đã thay đổi. Bản nháp vẫn được giữ; kiểm tra lại trên Web trước khi lập kế hoạch."}
+            current.full.forEach{f->previous.full.firstOrNull{it.length==f.length}?.let{old->f.whole=old.whole;f.groups.clear();f.groups.addAll(old.groups)}}
+            current.partial.forEach{p->previous.partial.firstOrNull{it.id==p.id}?.let{old->p.cuts=old.cuts}}
+            current.chosenPartial=previous.chosenPartial?.takeIf{id->current.partial.any{it.id==id}}
+        }
+        drafts[row]=current;materialNumber=row
+    }
+    fun fullOther(m:MaterialDraft,f:FullDraft)=drafts.values.filter{it.number!=m.number && it.product==m.product}.sumOf{d->d.full.filter{it.length==f.length}.sumOf{it.count}}
+    fun partialOther(m:MaterialDraft,p:PartialDraft)=drafts.values.filter{it.number!=m.number && it.product==m.product}.sumOf{d->d.partial.filter{it.id==p.id}.sumOf{it.meters}}
+    fun fullAvailable(m:MaterialDraft,f:FullDraft)=(f.stock.getLong("available")-fullOther(m,f)).coerceAtLeast(0)
+    fun partialAvailable(m:MaterialDraft,p:PartialDraft)=(p.stock.getLong("available")-partialOther(m,p)).coerceAtLeast(0)
+    fun planningError():String? {
+        if(!acknowledged)return "Cần xác nhận đơn hàng đã có kế hoạch."
+        if((Rules.integer(suffix)?:0)<minimum)return "Số thứ tự phải từ $minimum trở lên."
+        if(workerId==null || workers.none{it.getLong("user_id")==workerId})return "Vui lòng chọn người cắt."
+        if(note.toByteArray().size>4000)return "Ghi chú quá dài."
+        for(m in drafts.values){
+            for(f in m.full) if(!f.valid || f.count>fullAvailable(m,f))return "${m.row.s("name")}: quy cách ${f.length} m không hợp lệ hoặc vượt tồn."
+            for(p in m.partial) if(Rules.cuts(p.cuts)==null || p.meters>partialAvailable(m,p))return "${m.row.s("name")}: cuộn lẻ ${p.stock.s("lot")} không hợp lệ hoặc vượt tồn."
+            if(m.total>Rules.MAX)return "Tổng chiều dài vật tư quá lớn."
+        }
+        if(total<=0)return "Vui lòng khai báo ít nhất một nội dung lấy/cắt."
+        return null
+    }
+    fun checkPlan(){val e=planningError();if(e!=null)notice(e)else{clearMessage();confirmPlan=true}}
+    fun savePlan()=run {
+        require(planningError()==null){planningError()?:"Dữ liệu không hợp lệ."};confirmPlan=false
+        val rows=drafts.values.mapNotNull{m->
+            val full=m.full.filter{it.count>0}.map{f->obj("length" to f.length,"whole" to f.whole.ifBlank{"0"},"snapshot" to f.stock.s("snapshot"),"groups" to JSONArray(f.groups.filter{Rules.cuts(it)?.isNotEmpty()==true}))}
+            val partial=m.partial.filter{it.meters>0}.map{p->obj("id" to p.id,"snapshot" to p.stock.s("snapshot"),"cuts" to p.cuts)}
+            if(full.isEmpty()&&partial.isEmpty())null else obj("row" to m.number,"full" to full.json(),"partial" to partial.json())
+        }
+        val code=imported!!.s("order")+"_"+Rules.integer(suffix)!!.toString().padStart(2,'0')
+        // Persist only reconciliation metadata, not the encrypted import token / entire order.
+        val data=obj("token" to importToken,"suffix" to suffix,"worker_id" to workerId,"note" to note,"acknowledged" to acknowledged,"rows" to rows.json())
+        remember("PLAN",obj("expected_code" to code))
+        val r=try{request("api/b3/simple-plan/save",data)}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;if(knownRejected(e)){clearPending();if(e is ApiError && e.code in listOf("STALE_SUFFIX","PLAN_EXISTS")){val status=request("api/b3/simple-plan/status",obj("token" to importToken));minimum=status.getLong("minimum");workers=status.items("workers");existing=status.items("existing");acknowledged=existing.isEmpty()};throw e};show("11");notice("Chưa xác định kết quả lưu kế hoạch.");return@run}
+        val saved=r.o("plan").s("code");clearPending();clearPlanning();show("02");notice("Đã lưu kế hoạch $saved.",true)
+    }
+    fun back(){
+        if(busy||pending!=null||journalFault)return
+        clearMessage();when(screen){"02"->logout();"03"->if(planner)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"12A"->show("02");"12B"->{clearPlanning();show("12A")}}
+    }
+}

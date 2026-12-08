@@ -22,6 +22,7 @@ Route::middleware(['b3.request-id','auth','active.user'])->group(function(){
  Route::post('/api/b3/execute/take-whole',[ExecutionController::class,'takeWhole']);
  Route::post('/api/b3/execute/cut',[ExecutionController::class,'cut']);
  Route::get('/api/b3/cut-session',[ExecutionController::class,'cutSession']);
+ Route::get('/api/b3/operations/{token}', \App\Http\Controllers\B3\MobileOperationController::class)->whereUuid('token');
 });
 
 // Create-only planning: independent of the existing execution/ownership endpoints.
