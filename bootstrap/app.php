@@ -34,6 +34,23 @@ return Application::configure(basePath: dirname(__DIR__))
         );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // B4 errors never infer rollback from HTTP status. Do not include SQL or request data.
+        $exceptions->dontReportWhen(fn (\Throwable $e) => app()->bound('request') && request()->is('api/b4/*'));
+        $exceptions->render(function (\Throwable $e, Request $request) {
+            if (!$request->is('api/b4/*')) return null;
+            $status=500; $code='EXECUTION_FAILED'; $message='Chưa xác định được kết quả xử lý.';
+            if ($e instanceof B3Exception) { $status=$e->httpStatus; $code=$e->errorCode; $message=$e->getMessage(); }
+            elseif ($e instanceof AuthenticationException) {$status=401;$code='AUTH_REQUIRED';$message='Vui lòng đăng nhập lại.';}
+            elseif ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                $status=$e->getStatusCode();$code=match($status){419=>'CSRF_TOKEN_MISMATCH',403=>'EXPORT_FORBIDDEN',404=>'EXPORT_NOT_FOUND',default=>'REQUEST_REJECTED'};
+                $message='Yêu cầu không được xử lý. Vui lòng kiểm tra phiên và dữ liệu.';
+            } elseif ($e instanceof \Illuminate\Validation\ValidationException) {$status=422;$code='EXPORT_QR_INVALID';$message='Dữ liệu không hợp lệ.';}
+            $body=['success'=>false,'error_code'=>$code,'message'=>$message,'request_id'=>$request->attributes->get('b3_request_id')];
+            if ($e instanceof \App\Services\B4\ExportRejected) $body['write_outcome']='NOT_COMMITTED';
+            if (in_array($status,[401,419],true)&&$request->hasSession())$body['csrf_token']=$request->session()->token();
+            if ($status>=500) Log::warning('B4 request failed', ['request_id'=>$body['request_id'],'error_code'=>$code,'status'=>$status]);
+            return response()->json($body,$status)->header('Cache-Control','no-store');
+        });
         // Laravel wraps TokenMismatchException as an HTTP 419 before render callbacks run.
         $exceptions->render(function (\Symfony\Component\HttpKernel\Exception\HttpExceptionInterface $e, Request $request) {
             if ($e->getStatusCode() === 419 && ($request->is('api/b3/*') || $request->is('login', 'logout'))) {

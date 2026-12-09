@@ -94,6 +94,11 @@ class CutSessionService
         if (!$partial && ((int)$source['full']['actual'] <= 0
             || $item['standard_length'] !== $source['chieu_dai_1cuon'])) $active = false;
         $reason = $remaining === 0 ? 'Cuộn đã hết dây.' : ($hasChoice ? 'Kế hoạch không còn hiệu lực.' : 'Không còn đoạn cắt phù hợp trong nhóm đang thực hiện.');
+        $labelData=null;
+        if ($last) {
+            try { $labelData=(new ExportLabelDataService())->forSavedCut((int)$last['id']); }
+            catch (\Throwable $e) { \Illuminate\Support\Facades\Log::warning('B3 label preparation failed', ['history_id'=>(int)$last['id']]); }
+        }
         return [
             'source' => $source, 'source_version' => $this->version($source),
             'context' => ['plan' => ['id' => $planId, 'ma_ke_hoach' => $planState['plan']['MaKeHoach']],
@@ -106,6 +111,7 @@ class CutSessionService
             'remaining_length' => $remaining, 'active' => $active, 'end_reason' => $active ? null : $reason,
             'operation_token' => (string)Str::uuid(),
             'operation_status' => $last ? 'SAVED' : ($token ? 'NOT_FOUND' : null),
+            'label_data' => $labelData,
             'last_operation' => $last ? ['id' => (int)$last['id'], 'detail_id' => (int)$last['KeHoachCatChiTiet_ID'],
                 'cut_length' => (int)$last['ChieuDaiCat'], 'end_after' => (int)$last['SoCuoiSau'], 'operation_token' => $token] : null,
         ];

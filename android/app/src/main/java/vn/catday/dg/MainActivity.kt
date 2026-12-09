@@ -24,6 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -40,12 +42,32 @@ class MainActivity: ComponentActivity() {
     private val model:AppModel by viewModels()
     private val scanner=StringBuilder()
     private var lastKeyTime=0L
+    private val b4Scanner=B4ScannerFrame()
+    private var b4LastGeneration=-1L
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         setContent { MaterialTheme(colorScheme=lightColorScheme(primary=Blue,secondary=Green,background=Bg,surface=Color.White,onSurface=Ink,error=Red), shapes=Shapes(small=RoundedCornerShape(8.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp))) { CatDay(model) } }
     }
     // Generic keyboard-wedge scanner; configure hardware to send ENTER suffix.
     override fun dispatchKeyEvent(event:KeyEvent):Boolean {
+        if(model.screen.startsWith("B4-") || (model.screen=="11" && model.pending?.s("kind")=="EXPORT")){
+            scanner.clear()
+            if(b4LastGeneration!=model.b4Generation){b4Scanner.invalidate();b4LastGeneration=model.b4Generation}
+            val enter=event.keyCode==KeyEvent.KEYCODE_ENTER || event.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER
+            val c=event.unicodeChar
+            // When reviewing, consume hardware text and ENTER. Note uses the soft IME.
+            // Scanner SDK/IME-injected text still requires validation on the actual POS.
+            val search=model.screen=="B4-01" && model.b4SearchFocused && !model.busy
+            if(enter || c>=32 && c!=127 || event.isPrintingKey){
+                if(event.action==KeyEvent.ACTION_DOWN){
+                    val raw=b4Scanner.key(c,enter,event.eventTime,model.b4ScanAllowed)
+                    if(raw!=null)model.resolveB4(raw)
+                }
+                return if(search)super.dispatchKeyEvent(event) else true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        b4Scanner.reset();b4LastGeneration=-1L
         if(model.screen!="04" || model.busy){scanner.clear();return super.dispatchKeyEvent(event)}
         if(event.action==KeyEvent.ACTION_DOWN){
             if(event.eventTime-lastKeyTime>1500)scanner.clear()
@@ -78,10 +100,10 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 @Composable private fun Frame(m:AppModel,title:String,account:Boolean=false,footer:(@Composable ColumnScope.()->Unit)?=null,body:@Composable ColumnScope.()->Unit){Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){Header(title,m,account=account);if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){Notice(m);body()};footer?.invoke(this)}}
 @Composable private fun CatDay(m:AppModel){
     BackHandler(m.screen!="01" || m.passwordOpen){if(m.passwordOpen&&!m.busy)m.passwordOpen=false else m.back()}
-    Surface(Modifier.fillMaxSize(),color=Bg){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m)}
+    Surface(Modifier.fillMaxSize(),color=Bg){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);"B4-01"->ExportMain(m);"B4-02"->ExportReview(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m)}
 }
 @Composable private fun Login(m:AppModel){var name by remember{mutableStateOf("")};var password by remember{mutableStateOf("")};Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.Center){Spacer(Modifier.height(90.dp));Panel{Heading("Đăng nhập");Field("Tên đăng nhập",name,{name=it},!m.busy);Field("Mật khẩu",password,{password=it},!m.busy,password=true);Primary("ĐĂNG NHẬP",!m.busy){m.login(name,password);password=""};if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Notice(m)};Spacer(Modifier.height(20.dp))}}
-@Composable private fun Home(m:AppModel){Frame(m,"CatDay_DG",footer={Secondary("Đăng xuất",!m.busy,m::logout)}){Small("Người dùng: ${m.user?.s("username").orEmpty()}");Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3)};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};Spacer(Modifier.weight(1f))}}}
+@Composable private fun Home(m:AppModel){Frame(m,"CatDay_DG",footer={Secondary("Đăng xuất",!m.busy,m::logout)}){Small("Người dùng: ${m.user?.s("username").orEmpty()}");Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3)};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};if(m.exporter)Box(Modifier.weight(1f)){HomeTile("Xác nhận xuất kho","Quét QR xuất hàng",!m.busy,m::openB4)}else Spacer(Modifier.weight(1f))}}}
 @Composable private fun HomeTile(title:String,sub:String,enabled:Boolean,onClick:()->Unit){Column(Modifier.fillMaxWidth().heightIn(min=112.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).clickable(enabled=enabled,onClick=onClick).padding(12.dp),verticalArrangement=Arrangement.Center){Heading(title);Small(sub)}}
 @Composable private fun PasswordDialog(m:AppModel){var old by remember{mutableStateOf("")};var new by remember{mutableStateOf("")};var again by remember{mutableStateOf("")};AlertDialog(onDismissRequest={if(!m.busy)m.passwordOpen=false},title={Heading("Đổi mật khẩu")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){Small("Mật khẩu mới từ 8 ký tự, tối đa 72 byte, khác mật khẩu hiện tại.");Field("Mật khẩu hiện tại",old,{old=it},!m.busy,password=true);Field("Mật khẩu mới",new,{new=it},!m.busy,password=true);Field("Nhập lại mật khẩu mới",again,{again=it},!m.busy,password=true);Notice(m)}},confirmButton={TextButton(onClick={m.password(old,new,again)},enabled=!m.busy){Text("Lưu mật khẩu")}},dismissButton={TextButton(onClick={m.passwordOpen=false},enabled=!m.busy){Text("Hủy")}})}
 @Composable private fun Worklist(m:AppModel){Frame(m,"Cắt/lấy dây",account=true,footer={Row(verticalAlignment=Alignment.CenterVertically){Switch(m.continuous,{m.continuous=it},enabled=!m.busy);Spacer(Modifier.width(8.dp));Text("Quét liên tiếp")};Primary("QUÉT QR",m.scanAllowed,action=m::openScan)}){
@@ -96,7 +118,7 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 @Composable private fun Whole(m:AppModel){val i=m.item;Frame(m,"Lấy nguyên cuộn",footer={Primary("LƯU",!m.busy&&m.pending==null,true,m::saveWhole);Secondary("Hủy",!m.busy,m::back)}){if(i!=null)Panel{Heading(i.s("product_name"));Small(m.context!!.o("plan").s("ma_ke_hoach"));Small("Chiều dài một cuộn");Text(i.s("standard_length")+" m",fontSize=36.sp,color=Blue,fontWeight=FontWeight.Bold);DataLine("Kế hoạch",i.s("whole_required"));DataLine("Đã lấy",i.s("whole_done"));DataLine("Còn lại",(i.optInt("whole_required")-i.optInt("whole_done")).toString())};Panel{Small("Lần này lấy");Text("1 CUỘN",fontSize=30.sp,color=Blue,fontWeight=FontWeight.Bold)};Row(verticalAlignment=Alignment.CenterVertically){Checkbox(m.continuous,{m.continuous=it},enabled=!m.busy);Text("Quét liên tiếp sau khi lưu")}}}
 @Composable private fun Markers(m:AppModel){val partial=m.screen=="07B";val mk=if(partial)m.markers else Rules.fullMarkers(m.source?.optLong("chieu_dai_1cuon")?:0,Rules.marker(m.firstEnd),m.firstDirection);Frame(m,"Thông số cuộn dây",footer={Primary("XÁC NHẬN",mk!=null&&!m.busy){m.confirmReel()};Secondary("Hủy và quét lại",!m.busy,m::back)}){Panel{Heading(m.item?.s("product_name").orEmpty());Small(if(partial)"Cuộn lẻ" else "Cuộn chẵn · ${m.source?.s("chieu_dai_1cuon")} m")};if(!partial){Field("Nhập số cuối",m.firstEnd,{m.firstEnd=it},!m.busy,number=true);Heading("Chọn chiều cuộn");Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){FilterChip(m.firstDirection==1,{m.firstDirection=1},{Text("Chiều thuận")},enabled=!m.busy);FilterChip(m.firstDirection==-1,{m.firstDirection=-1},{Text("Chiều nghịch")},enabled=!m.busy)}};Panel{DataLine("Số đầu",mk?.start?.toString()?:"—");DataLine("Số cuối",mk?.end?.toString()?:"—");DataLine("Chiều cuộn",mk?.let{if(it.direction==1)"Thuận" else "Nghịch"}?:"—");DataLine("Chiều dài còn lại",mk?.let{"${fmt(it.remaining)} m"}?:"—")};if(partial)Small("Thông tin từ database · Chỉ đọc")}}
 @Composable private fun Cut(m:AppModel){val mk=m.markers;val after=mk?.after(m.cutLength);Frame(m,if(m.screen=="09")"CẮT LẺ – TIẾP TỤC" else "CẮT LẺ",footer={Primary("LƯU VÀ TIẾP",after!=null&&!m.busy&&m.pending==null,true,m::saveCut);Secondary(if(m.screen=="09")"KẾT THÚC CUỘN" else "HỦY",!m.busy,m::finishReel)}){if(m.screen=="09")Text("Đã lưu lần cắt ${m.lastCut} m",color=Green,fontWeight=FontWeight.SemiBold);Panel{Heading(m.item?.s("product_name").orEmpty());Small(m.context?.optJSONObject("plan")?.s("ma_ke_hoach").orEmpty());Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Column(Modifier.weight(1f)){Small("Chiều dài còn lại");Text(mk?.let{"${fmt(it.remaining)} m"}?:"—",fontSize=22.sp,fontWeight=FontWeight.Bold)};Column(Modifier.weight(1f)){Small("Số cuối hiện tại");Text(mk?.end?.toString()?:"—",fontSize=22.sp,fontWeight=FontWeight.Bold)}};Collapsible("Thông tin cuộn/lô lẻ"){DataLine("Số đầu hiện tại",mk?.start?.toString()?:"—");DataLine("LOT",m.source?.optJSONObject("partial")?.s("MaCuon")?:m.source?.s("raw_qr").orEmpty());DataLine("Chiều",if(mk?.direction==1)"Thuận" else "Nghịch")}};Panel{if(m.groups.size>1)Combo("Nhóm cần thực hiện",m.group,m.groups,{"Nhóm ${m.groups.indexOf(it)+1} · "+it.items("details").joinToString("; "){d->d.s("ChieuDaiCanCat")+" m"}},!m.busy,m::chooseGroup)else Heading("Nhóm cần thực hiện");val ds=m.group?.items("details").orEmpty();if(ds.isNotEmpty()){Small("${ds.count{it.optInt("done")!=0}}/${ds.size} đoạn");Small("Chọn chiều dài cần cắt");ds.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(5.dp)){row.forEach{d->Box(Modifier.weight(1f)){val selected=m.detail?.optLong("id")==d.optLong("id");if(selected)Primary(d.s("ChieuDaiCanCat")+" m",!m.busy){m.chooseDetail(d)}else Secondary(d.s("ChieuDaiCanCat")+" m"+if(d.optInt("done")!=0)" ✓" else "",!m.busy&&m.eligible(d)){m.chooseDetail(d)}}};repeat(3-row.size){Spacer(Modifier.weight(1f))}}}}};Column(Modifier.fillMaxWidth().background(Pale,RoundedCornerShape(12.dp)).padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(8.dp)){Text("SỐ CUỐI SAU CẮT",color=Blue,fontWeight=FontWeight.SemiBold);Text(after?.toString()?:"—",fontSize=64.sp,color=Blue,fontWeight=FontWeight.Bold,textAlign=TextAlign.Center);if(mk!=null&&after!=null){val remaining=mk.remaining-m.cutLength;Row(Modifier.fillMaxWidth().height(16.dp)){if(remaining>0)Box(Modifier.weight(remaining.toFloat()).fillMaxHeight().background(Blue));Box(Modifier.weight(m.cutLength.toFloat()).fillMaxHeight().background(Color(0xFFF59E0B)))};DataLine("Số đầu / Số cuối", "${mk.start} / ${mk.end}");DataLine("Cắt lần này","${m.cutLength} m");DataLine("Dự kiến còn lại","$remaining m")}}}}
-@Composable private fun Recovery(m:AppModel){Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){Heading("Phục hồi giao dịch");Text("Chưa xác định kết quả lưu",fontWeight=FontWeight.Bold,color=Color(0xFFB56B00),fontSize=22.sp);Notice(m);m.pending?.let{j->Panel{val b=j.o("payload");Small("Giao dịch đang chờ");DataLine("Loại",j.s("kind"));if(j.s("kind")=="PLAN")DataLine("Mã kế hoạch",b.s("expected_code"))else{DataLine("QR",b.s("raw_qr"));DataLine("Mã giao dịch",b.s("operation_token"));if(j.s("kind")=="CUT")DataLine("Chiều dài cắt",b.s("expected_cut_length")+" m")}}};Text("Không thực hiện thêm giao dịch trước khi xác minh.",color=Red);if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Primary("TẢI LẠI DỮ LIỆU",!m.busy,action=m::recover);Secondary("Đăng xuất",!m.busy,m::logout)}}
+@Composable private fun Recovery(m:AppModel){Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){Heading("Phục hồi giao dịch");Text("Chưa xác định kết quả lưu",fontWeight=FontWeight.Bold,color=Color(0xFFB56B00),fontSize=22.sp);Notice(m);m.pending?.let{j->Panel{val b=j.o("payload");Small("Giao dịch đang chờ");DataLine("Loại",j.s("kind"));if(j.s("kind")=="PLAN")DataLine("Mã kế hoạch",b.s("expected_code"))else if(j.s("kind")=="EXPORT"){DataLine("Kế hoạch",b.s("display_plan"));DataLine("Lịch sử",b.s("kind")+" #"+b.s("history_id"));DataLine("Chiều dài",b.s("display_length")+" m")}else{DataLine("QR",b.s("raw_qr"));DataLine("Mã giao dịch",b.s("operation_token"));if(j.s("kind")=="CUT")DataLine("Chiều dài cắt",b.s("expected_cut_length")+" m")}}};Text("Không thực hiện thêm giao dịch trước khi xác minh.",color=Red);if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Primary("TẢI LẠI DỮ LIỆU",!m.busy,action=m::recover);Secondary("Đăng xuất",!m.busy,m::logout)}}
 @Composable private fun Excel(m:AppModel){val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)m.importExcel(uri)};Frame(m,"Lập kế hoạch",footer={Secondary("HỦY",!m.busy,m::back)}){Panel{Heading("File Excel (.xlsx)");Small("Một file gồm một đơn hàng; tiêu đề tại dòng 6 theo mẫu ERP.");Primary("CHỌN FILE EXCEL",!m.busy){picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/octet-stream"))};Small("Sau khi đọc file thành công, tự động mở thông tin kế hoạch.")}}}
 @Composable private fun Planning(m:AppModel){Frame(m,"Lập kế hoạch",footer={Row(verticalAlignment=Alignment.CenterVertically){Heading("Tổng đang nhập");Spacer(Modifier.weight(1f));Text("${fmt(m.total)} m",fontSize=23.sp,fontWeight=FontWeight.Bold,color=Blue)};Primary("KIỂM TRA KẾ HOẠCH",!m.busy){m.checkPlan()};Secondary("QUAY LẠI",!m.busy,m::back)}){
     Collapsible("Thông tin đơn hàng"){DataLine("Khách hàng",m.imported?.s("recipient").orEmpty());DataLine("Mã đơn hàng",m.imported?.s("order").orEmpty())}
@@ -134,5 +156,66 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
             Heading(r.s("ten_san_pham"));Row{Small(r.s("lot").ifBlank{r.s("ma_ke_hoach")});Spacer(Modifier.weight(1f));Text(r.s("chieu_dai_lay")+" m",fontWeight=FontWeight.Bold)}
             Row{Small(r.s("tinh_trang"));Spacer(Modifier.weight(1f));Text(if(open)"⌃" else "⌄",color=Muted)}
         };if(open){HorizontalDivider();content()}
+    }
+}
+
+
+@Composable private fun ExportMain(m:AppModel){
+    val state=m.b4
+    val p=state.plan
+    var camera by remember { mutableStateOf(false) }
+    val context=LocalContext.current
+    val focus=LocalFocusManager.current
+    val generation=m.b4Generation
+    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){ granted->camera=granted && m.b4ScanAllowed }
+    LaunchedEffect(generation,m.b4ScanAllowed){if(!m.b4ScanAllowed)camera=false}
+    DisposableEffect(Unit){onDispose{m.b4SearchFocused=false}}
+    Frame(m,"Xác nhận xuất kho",footer={
+        Primary(if(camera)"DỪNG CAMERA" else "QUÉT QR",m.b4ScanAllowed||(!m.busy&&m.b4SearchFocused&&state.canScan)){
+            focus.clearFocus();m.b4SearchFocused=false
+            if(camera)camera=false else if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)camera=true else permission.launch(Manifest.permission.CAMERA)
+        }
+        if(p!=null&&!state.summaryFresh)Secondary("Tải lại tiến độ",!m.busy,m::refreshB4Plan)
+    }){
+        Panel{
+            Small("Tìm kế hoạch")
+            OutlinedTextField(m.b4Search,{m.b4Search=it},enabled=!m.busy,singleLine=true,placeholder={Text("Nhập mã kế hoạch...")},modifier=Modifier.fillMaxWidth().onFocusChanged{m.b4SearchFocused=it.isFocused;if(it.isFocused)camera=false})
+            Secondary("Tìm",!m.busy){focus.clearFocus();m.b4SearchFocused=false;m.searchB4Plans()}
+            Combo("Kế hoạch xuất",p,m.b4Plans,{it.code},!m.busy){focus.clearFocus();m.b4SearchFocused=false;camera=false;m.chooseB4Plan(it.id)}
+            if(p!=null){Small("Khách hàng");Heading(p.customer)}
+        }
+        if(p!=null)Panel{
+            Heading("Tiến độ xuất kho")
+            if(!state.summaryFresh)Small("Tiến độ chưa được cập nhật.")
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                listOf("Đã thực hiện" to p.executed,"Đã xuất" to p.exported,"Chờ xuất" to p.pending).forEachIndexed{index,pair->
+                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text(if(state.summaryFresh)pair.second.toString() else "—",fontSize=25.sp,fontWeight=FontWeight.Bold,color=if(index==1)Green else Blue);Text(pair.first,fontSize=12.sp,color=Muted,textAlign=TextAlign.Center)}
+                }
+            }
+            if(state.summaryFresh&&p.executed>0)LinearProgressIndicator(progress={p.exported.toFloat()/p.executed},modifier=Modifier.fillMaxWidth(),color=Green)
+        }
+        if(camera&&m.b4ScanAllowed)key(generation){NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={raw->if(camera && generation==m.b4Generation && m.b4ScanAllowed){camera=false;m.resolveB4(raw,generation)}})}
+        else Panel{Column(Modifier.fillMaxWidth().heightIn(min=150.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text("▣",fontSize=70.sp,color=Blue);Heading(if(m.b4ScanAllowed)"Sẵn sàng quét QR" else if(p==null)"Chọn kế hoạch trước khi quét" else "Chờ kiểm tra dữ liệu");Small("Sử dụng đầu đọc POS hoặc nút QUÉT QR để dùng camera.")}}
+    }
+}
+
+@Composable private fun ExportReview(m:AppModel){
+    val s=m.b4
+    val i=s.item?:return
+    Frame(m,"Xác nhận xuất kho",footer={Primary("XÁC NHẬN XUẤT KHO",m.b4ConfirmAllowed,true,m::confirmB4);Secondary("Hủy và quét lại",!m.busy&&m.pending==null,m::cancelB4Review)}){
+        Panel{Small("Kế hoạch xuất");Heading(i.planCode);Small(i.customer)}
+        Text("Hợp lệ – Chờ xuất",color=Green,fontWeight=FontWeight.SemiBold)
+        Panel{
+            Heading(if(i.kind=="chan")"XUẤT CHẴN" else "XUẤT LẺ");HorizontalDivider();Small("Mã vật tư");Heading(i.productCode);Text(i.productName)
+            Column(Modifier.fillMaxWidth().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Chiều dài xuất");Text("${fmt(i.lengthM)} m",fontSize=36.sp,fontWeight=FontWeight.Bold,color=Blue)}
+            if(i.startMarker!=null&&i.endMarker!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Column(Modifier.weight(1f).background(Bg).padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Số đầu");Heading(i.startMarker.toString())};Column(Modifier.weight(1f).background(Bg).padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Số cuối");Heading(i.endMarker.toString())}}
+        }
+        Collapsible(if(s.note.isNotBlank())"Chi tiết · Có ghi chú" else "Chi tiết"){
+            DataLine("Nguồn dây",i.sourceCode);DataLine("Người thực hiện",i.performedBy);Small(i.performedAt)
+            HorizontalDivider();Small("Ghi chú xuất (nếu có)")
+            OutlinedTextField(s.note,m::updateB4Note,modifier=Modifier.fillMaxWidth(),enabled=!m.busy,minLines=2,maxLines=4,placeholder={Text("Nhập ghi chú...")})
+            val n=s.note.codePointCount(0,s.note.length);Text("$n/500 ký tự",fontSize=12.sp,color=if(n>500)Red else Muted)
+        }
+        Small("Tạm khóa quét kiện tiếp theo.")
     }
 }

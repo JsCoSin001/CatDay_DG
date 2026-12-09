@@ -34,3 +34,12 @@ Route::prefix('/api/b3/simple-plan')->middleware(['b3.request-id','auth','active
     Route::post('/inventory',[SimplePlanController::class,'inventory']);
     Route::post('/save',[SimplePlanController::class,'save']);
 });
+
+// B4 uses the same authenticated HTTPS session, not the B3 ownership scope.
+Route::prefix('/api/b4')->middleware(['b3.request-id','auth','active.user'])->group(function(){
+    Route::get('/plans',[\App\Http\Controllers\B4\ExportController::class,'plans']);
+    Route::get('/plans/{id}/summary',[\App\Http\Controllers\B4\ExportController::class,'summary'])->whereNumber('id');
+    Route::post('/scan/resolve',[\App\Http\Controllers\B4\ExportController::class,'resolve']);
+    Route::post('/confirm',[\App\Http\Controllers\B4\ExportController::class,'confirm']);
+    Route::post('/recovery/status',[\App\Http\Controllers\B4\ExportController::class,'recovery']);
+});

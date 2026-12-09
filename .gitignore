@@ -22,3 +22,8 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+
+# Local backup and temporary files
+/.env.launcher-backup
+/New folder/
+/android.zip

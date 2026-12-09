@@ -40,7 +40,7 @@ class AuthController extends Controller
         auth()->login($user, false);
         $request->session()->regenerate();
 
-        return response()->json(['success' => true, 'csrf_token' => $request->session()->token(), 'user' => ['user_id' => $user->user_id, 'username' => $user->username, 'name' => $user->name, 'can_simple_plan' => $this->canSimplePlan($user)]])->header('Cache-Control', 'no-store');
+        return response()->json(['success' => true, 'csrf_token' => $request->session()->token(), 'user' => ['user_id' => $user->user_id, 'username' => $user->username, 'name' => $user->name, 'can_simple_plan' => $this->canSimplePlan($user), 'can_export' => app(\App\Services\B4\ExportAccess::class)->allowed((int)$user->user_id)]])->header('Cache-Control', 'no-store');
     }
 
     public function status(Request $request): JsonResponse
@@ -49,7 +49,7 @@ class AuthController extends Controller
         if (!$user || !(bool) $user->is_active) {
             return response()->json(['success'=>false,'error_code'=>'AUTH_REQUIRED','message'=>'Phiên đăng nhập đã hết. Vui lòng đăng nhập lại.','csrf_token'=>$request->session()->token()], 401)->header('Cache-Control', 'no-store');
         }
-        return response()->json(['success'=>true,'csrf_token'=>$request->session()->token(),'user'=>['user_id'=>$user->user_id,'username'=>$user->username,'name'=>$user->name,'can_simple_plan'=>$this->canSimplePlan($user)]])->header('Cache-Control', 'no-store');
+        return response()->json(['success'=>true,'csrf_token'=>$request->session()->token(),'user'=>['user_id'=>$user->user_id,'username'=>$user->username,'name'=>$user->name,'can_simple_plan'=>$this->canSimplePlan($user),'can_export'=>app(\App\Services\B4\ExportAccess::class)->allowed((int)$user->user_id)]])->header('Cache-Control', 'no-store');
     }
 
     private function canSimplePlan(User $user): bool

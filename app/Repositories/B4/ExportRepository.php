@@ -1,0 +1,73 @@
+<?php
+namespace App\Repositories\B4;
+use Illuminate\Support\Facades\DB;
+use App\Support\B3\B3Exception;
+
+final class ExportRepository
+{
+    // Use the same PDO connection guarded by B3Transaction. Optional injection supports the existing standalone SQLite bridge.
+    public function __construct(private ?\PDO $pdo=null){}
+    private function connection(): \PDO{return $this->pdo??DB::connection()->getPdo();}
+    private function rows(string $sql,array $params=[]): array{$q=$this->connection()->prepare($sql);$q->execute($params);return $q->fetchAll(\PDO::FETCH_ASSOC);}
+    private const PARTIAL = 'SELECT ls.*, k.id plan_id,k.MaKeHoach plan_code,k.NguoiNhan customer,k.TrangThai plan_status,h.id item_id,sp.id product_id,sp.Ma product_code,sp.Ten product_name,t.id source_id,t.MaCuon source_code,t.TTCuonDay_ID cd_id,n.QuyCachCuonChan_ID qc_id,ls.ChieuDaiCat length_m,ls.SoDauCat start_marker,ls.SoCuoiCat end_marker, (n.TonCuonLe_ID=t.id AND d.ChieuDaiCanCat=ls.ChieuDaiCat AND tp.id=t.TTThanhPham_ID AND tp.DanhSachSP_ID=sp.id AND tp.NhapKho=1 AND tp.Temp=0) valid_lineage FROM LichSuCat ls JOIN KeHoachCatChiTiet d ON d.id=ls.KeHoachCatChiTiet_ID JOIN KeHoachCatNhom n ON n.id=d.KeHoachCatNhom_ID JOIN KeHoachHang h ON h.id=n.KeHoachHang_ID JOIN KeHoach k ON k.id=h.KeHoach_ID JOIN DanhSachMaSP sp ON sp.id=h.DanhSachMaSP_ID JOIN TonCuonLe t ON t.id=ls.TonCuonLe_ID JOIN TTCuonDay cd ON cd.id=t.TTCuonDay_ID JOIN TTNhapKhoTP nk ON nk.id=cd.ThongTinNhapKho_ID JOIN TTThanhPham tp ON tp.id=nk.TTThanhPham_ID';
+    private const WHOLE = 'SELECT ls.*,k.id plan_id,k.MaKeHoach plan_code,k.NguoiNhan customer,k.TrangThai plan_status,h.id item_id,sp.id product_id,sp.Ma product_code,sp.Ten product_name,cd.id source_id,tp.MaBin source_code,cd.id cd_id,ls.QuyCachCuonChan_ID qc_id,cd.ChieuDai_1cuon length_m,NULL start_marker,NULL end_marker,(ls.SoLuong=1 AND qc.KeHoachHang_ID=h.id AND qc.ChieuDai1Cuon=cd.ChieuDai_1cuon AND cd.SoDau IS NULL AND cd.SoCuoi IS NULL AND tp.DanhSachSP_ID=sp.id AND tp.NhapKho=1 AND tp.Temp=0) valid_lineage FROM LichSuLayCuon ls JOIN KeHoachHang h ON h.id=ls.KeHoachHang_ID JOIN KeHoach k ON k.id=h.KeHoach_ID JOIN DanhSachMaSP sp ON sp.id=h.DanhSachMaSP_ID JOIN TTCuonDay cd ON cd.id=ls.TTCuonDay_ID JOIN TTNhapKhoTP nk ON nk.id=cd.ThongTinNhapKho_ID JOIN TTThanhPham tp ON tp.id=nk.TTThanhPham_ID JOIN KeHoachHangQuyCachCuonChan qc ON qc.id=ls.QuyCachCuonChan_ID';
+    public static function bad(): never { throw B3Exception::make('EXPORT_DATA_INVALID','Dữ liệu lịch sử/nguồn không nhất quán. Cần đối chiếu tại B2.',409); }
+    private function table(string $kind): string { return match($kind){'chan'=>'LichSuLayCuon','le'=>'LichSuCat',default=>throw new \InvalidArgumentException('kind')}; }
+    public function wholeByRawQr(string $raw): ?array
+    {
+        $row=$this->rows('SELECT * FROM B3QrSuDung WHERE RawQr=? COLLATE BINARY',[$raw])[0]??null;
+        if (!$row || $row['TrangThai']!=='DA_LAY_NGUYEN') return null;
+        return $this->candidate('chan',(int)$row['LichSuLayCuon_ID']);
+    }
+    public function candidate(string $kind,int $id): ?array
+    {
+        $this->table($kind);
+        $sql=$kind==='chan'?self::WHOLE:self::PARTIAL;
+        $r=$this->rows($sql.' WHERE ls.id=?',[$id])[0]??null;
+        if (!$r) { if($this->rows('SELECT id FROM '.$this->table($kind).' WHERE id=?',[$id])) self::bad(); return null; }
+        if (!(int)$r['valid_lineage'] || (int)$r['length_m']<=0) self::bad();
+        if ($kind==='chan') {
+            $links=$this->rows('SELECT * FROM B3QrSuDung WHERE LichSuLayCuon_ID=?',[$id]);
+            if (count($links)!==1 || $links[0]['TrangThai']!=='DA_LAY_NGUYEN') self::bad();
+            $raw=$links[0]['RawQr'];
+            try{$p=(new \App\Services\B4\ExportQrCodec())->parse($raw);}catch(B3Exception $e){self::bad();}
+            if ($p['kind']!=='chan'||$p['length_m']!==(int)$r['length_m']||!str_contains($r['source_code'],'-'.$p['ma_bin'].'/')) self::bad();
+        } else {
+            $raw=$r['MaQuetThucTe'];
+            if ($r['start_marker']===null || $r['end_marker']===null || abs($r['start_marker']-$r['end_marker'])!==(int)$r['length_m']) self::bad();
+        }
+        $ledger=$this->rows('SELECT * FROM B3ThaoTac WHERE Loai=? AND LichSu_ID=?',[$kind==='chan'?'TAKE':'CUT',$id])[0]??null;
+        if ($ledger && ($ledger['TrangThai']!=='ACTIVE'||(int)$ledger['KeHoach_ID']!==(int)$r['plan_id']||(int)$ledger['KeHoachHang_ID']!==(int)$r['item_id']||(int)$ledger['TTCuonDay_ID']!==(int)$r['cd_id']||$ledger['RawQr']!==$raw||((int)($ledger['QuyCachCuonChan_ID']??0)!==(int)($r['qc_id']??0))||($kind==='le'&&(int)$ledger['TonCuonLe_ID']!==(int)$r['source_id']))) self::bad();
+        $flag=(int)$r['FlgXuatKho'];
+        if (!in_array($flag,[0,1],true) || ($flag===0 && ($r['NguoiXacNhanXuat']!==null||$r['ThoiGianXuatKho']!==null||$r['GhiChuXuatKho']!==null)) || ($flag===1 && (empty($r['NguoiXacNhanXuat'])||empty($r['ThoiGianXuatKho'])))) self::bad();
+        $item=['kind'=>$kind,'history_id'=>$id];
+        foreach(['plan_id','product_id','length_m','source_id'] as $k) $item[$k]=(int)$r[$k];
+        foreach(['plan_code','customer','product_code','product_name','source_code'] as $k) $item[$k]=$r[$k]===null?null:(string)$r[$k];
+        foreach(['start_marker','end_marker'] as $k) $item[$k]=$r[$k]===null?null:(int)$r[$k];
+        return $item+['performed_by'=>$r['NguoiThucHien'],'performed_at'=>$r['ThoiGianThucHien'],'exported'=>$flag===1,'exported_by'=>$r['NguoiXacNhanXuat'],'exported_at'=>$r['ThoiGianXuatKho'],'_raw'=>$raw,'_status'=>$r['plan_status']];
+    }
+    public function summary(int $planId): array
+    {
+        $p=$this->rows("SELECT * FROM KeHoach WHERE id=? AND TrangThai='ACTIVE'",[$planId])[0]??null;
+        if (!$p) throw B3Exception::make('EXPORT_NOT_FOUND','Không tìm thấy kế hoạch hợp lệ.',404);
+        $all=0;$done=0;
+        foreach(['chan'=>'SELECT ls.id FROM LichSuLayCuon ls JOIN KeHoachHang h ON h.id=ls.KeHoachHang_ID WHERE h.KeHoach_ID=?','le'=>'SELECT ls.id FROM LichSuCat ls JOIN KeHoachCatChiTiet d ON d.id=ls.KeHoachCatChiTiet_ID JOIN KeHoachCatNhom n ON n.id=d.KeHoachCatNhom_ID JOIN KeHoachHang h ON h.id=n.KeHoachHang_ID WHERE h.KeHoach_ID=?'] as $kind=>$sql) {
+            foreach($this->rows($sql,[$planId]) as $r) { $item=$this->candidate($kind,(int)$r['id']); if(!$item) self::bad(); $all++; if($item['exported'])$done++; }
+        }
+        return ['plan_id'=>$planId,'plan_code'=>$p['MaKeHoach'],'customer'=>$p['NguoiNhan'],'executed_count'=>$all,'exported_count'=>$done,'pending_count'=>$all-$done];
+    }
+    public function summaries(string $q): array
+    {
+        $out=[];$valid=0;$invalid=0;
+        foreach($this->rows("SELECT id FROM KeHoach WHERE TrangThai='ACTIVE' AND instr(MaKeHoach,?)>0 ORDER BY MaKeHoach,id",[$q]) as $p) {
+            try {$s=$this->summary((int)$p['id']);} catch(B3Exception $e) {if($e->errorCode==='EXPORT_DATA_INVALID'||$e->errorCode==='EXPORT_QR_INVALID') { if($invalid++<100)$out[]=['plan_id'=>(int)$p['id'],'error_code'=>'EXPORT_DATA_INVALID']; continue; } throw $e;}
+            if($s['pending_count']>0){$out[]=$s;if(++$valid===100)break;}
+        }
+        return $out;
+    }
+    public function markExported(string $kind,int $id,string $actor,string $time,?string $note): int
+    {
+        $this->rows('UPDATE '.$this->table($kind).' SET FlgXuatKho=1,NguoiXacNhanXuat=?,ThoiGianXuatKho=?,GhiChuXuatKho=? WHERE id=? AND FlgXuatKho=0',[$actor,$time,$note,$id]);
+        return (int)$this->rows('SELECT changes() n')[0]['n'];
+    }
+}

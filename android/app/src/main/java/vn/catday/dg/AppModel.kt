@@ -45,6 +45,17 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var passwordOpen by mutableStateOf(false)
     var pending by mutableStateOf<JSONObject?>(null); private set
     private var journalFault = false
+    val exporter get() = user?.optBoolean("can_export") == true
+    var b4 by mutableStateOf(B4State()); private set
+    var b4Plans by mutableStateOf<List<PlanSummary>>(emptyList()); private set
+    var b4Search by mutableStateOf("")
+    var b4SearchFocused by mutableStateOf(false)
+    var b4Generation by mutableStateOf(0L); private set
+    val b4ScanAllowed get()=screen=="B4-01" && exporter && b4.canScan && !busy && pending==null && !journalFault && !b4SearchFocused
+    val b4ConfirmAllowed get()=screen=="B4-02" && exporter && b4.canConfirm && !busy && pending==null && !journalFault
+    var cutLabels by mutableStateOf<List<LabelPayload>>(emptyList()); private set
+    var cutLabelError by mutableStateOf(false); private set
+    private fun resetB4(){b4=B4State();b4Plans=emptyList();b4Search="";b4SearchFocused=false;b4Generation++}
     val planner get() = user?.optBoolean("can_simple_plan") == true
     var plans by mutableStateOf<List<JSONObject>>(emptyList()); private set
     var planId by mutableStateOf<Long?>(null); private set
@@ -108,21 +119,22 @@ class AppModel(app: Application): AndroidViewModel(app) {
     fun login(name:String,password:String)=run {
         require(name.isNotBlank() && password.isNotEmpty()){ "Vui lòng nhập tài khoản và mật khẩu." }
         user=withContext(Dispatchers.IO){api.login(name.trim(),password)}
-        resetScope();clearPlanning()
+        resetScope();clearPlanning();resetB4()
         if(pending!=null || journalFault){ show("11");notice("Có giao dịch chưa xác minh. Vui lòng kiểm tra trước khi tiếp tục.") }
         else if(planner)show("02") else {show("03");loadPlans()}
     }
     fun logout()=run {
-        try {request("logout",obj())} finally {api.clear();user=null;passwordOpen=false;resetScope();clearPlanning();show("01")}
+        try {request("logout",obj())} finally {api.clear();user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();show("01")}
     }
     fun password(old:String,new:String,again:String)=run {
+        require(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
         require(old.isNotEmpty()){ "Vui lòng nhập mật khẩu hiện tại." }
         require(new.length>=8 && new.toByteArray().size<=72){ "Mật khẩu mới cần từ 8 ký tự, không vượt quá 72 byte." }
         require(new==again && old!=new){ "Mật khẩu xác nhận không khớp hoặc trùng mật khẩu cũ." }
         val r=request("api/account/password",obj("current_password" to old,"new_password" to new,"new_password_confirmation" to again));passwordOpen=false;clearPlanning();notice(r.s("message"),true)
     }
     private fun resetScope(){planId=null;scopeChosen=false;plans=emptyList();worklist=emptyList();search="";section="pending";page=1;lastPage=1;count=0;resetReel()}
-    private fun resetReel(){scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
+    private fun resetReel(){cutLabels=emptyList();cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
     private fun clearPlanning(){imported=null;importToken="";workers=emptyList();workerId=null;suffix="";note="";minimum=1;existing=emptyList();existingDetails=emptyList();acknowledged=false;existingOpen=false;materialNumber=null;drafts.clear();confirmPlan=false}
     private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1","q" to search)).items("plans")}
     fun openB3()=run{resetScope();show("03");loadPlans()}
@@ -164,7 +176,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     private suspend fun remember(kind:String,body:JSONObject){
         check(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
         val j=obj("kind" to kind,"server" to api.base,"user_id" to user!!.getLong("user_id"),"payload" to body)
-        withContext(Dispatchers.IO){journal.write(j)};pending=j
+        try { withContext(Dispatchers.IO){journal.write(j)};pending=j } catch(e:Exception){journalFault=true;show("11");throw e}
     }
     private suspend fun clearPending(){withContext(Dispatchers.IO){journal.clear()};pending=null}
     private fun knownRejected(e:Exception)=e is ApiError && e.status in setOf(400,401,403,404,409,419,422,429) && e.code !in listOf("BAD_RESPONSE","DUPLICATE_REQUEST","OPERATION_CANCELLED")
@@ -192,11 +204,13 @@ class AppModel(app: Application): AndroidViewModel(app) {
         // Cuộn lẻ: tuyệt đối không gửi thông số điều chỉnh, kể cả lần cắt liên tục.
         if(!isPartial){body.put("end_value",m.end);body.put("direction",m.direction)}
         val r=write("CUT","api/b3/execute/cut",body)?:return@run
-        applyCut(r.o("cut_session"),body);clearPending();if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m.",true)
+        applyCut(r.o("cut_session"),body);clearPending();if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m."+if(cutLabelError)" Chưa chuẩn bị được dữ liệu tem." else "",true)
     }
     private fun applyCut(s:JSONObject,body:JSONObject){
         require(s.s("operation_status")=="SAVED" && s.o("last_operation").s("operation_token")==body.s("operation_token")){"Chưa xác minh được giao dịch đã lưu."}
         lastCut=s.o("last_operation").getLong("cut_length");lastAfter=s.o("last_operation").getLong("end_after")
+        cutLabels=try{ s.optJSONObject("label_data")?.let{buildCutLabels(it)}.orEmpty() }catch(_:Exception){emptyList()}
+        cutLabelError=s.has("label_data") && cutLabels.isEmpty()
         scan=obj("source" to s.o("source"),"source_version" to s.s("source_version"));context=s.o("context")
         markers=if(s.isNull("current_start") || s.isNull("current_end"))null else Rules.partialMarkers(s.getLong("current_start"),s.getLong("current_end"))
         if(s.optBoolean("active") && markers!=null){selectGroupInternal(groups.singleOrNull());show("09")}
@@ -211,6 +225,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         }
         require(j.s("server")==api.base && j.getLong("user_id")==user?.optLong("user_id")){"Cần đăng nhập lại đúng tài khoản và máy chủ của giao dịch."}
         val b=j.o("payload")
+        if(j.s("kind")=="EXPORT"){recoverB4(b);return@run}
         if(j.s("kind")=="PLAN") {notice("Chưa xác định kết quả lưu kế hoạch. Quản trị cần đối chiếu mã ${b.s("expected_code")} trên hệ thống Web. Không gửi lại tự động.");return@run}
         val q=mapOf("raw_qr" to b.s("raw_qr"),"ke_hoach_id" to b.s("ke_hoach_id"),"ke_hoach_hang_id" to b.s("ke_hoach_hang_id"))
         val r=request("api/b3/operations/${b.s("operation_token")}",query=q)
@@ -220,7 +235,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
                     val s=request("api/b3/cut-session",query=q+mapOf("group_id" to b.s("group_id"),"detail_id" to b.s("detail_id"),"operation_token" to b.s("operation_token"))).o("cut_session")
                     planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;applyCut(s,b);clearPending();loadPlans();if(screen=="03")loadWorklist()
                 }else{clearPending();planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;show("03");loadPlans();loadWorklist()}
-                notice("Máy chủ xác nhận giao dịch đã lưu.",true)
+                notice("Máy chủ xác nhận giao dịch đã lưu."+if(j.s("kind")=="CUT"&&cutLabelError)" Chưa chuẩn bị được dữ liệu tem." else "",true)
             }
             "CANCELLED"->{clearPending();resetScope();show("03");loadPlans();notice("Giao dịch đã bị hủy tại B2. Vui lòng chọn lại kế hoạch.")}
             else->notice("Chưa tìm thấy giao dịch. Không tự động gửi lại; cần đối chiếu hiện trạng thực tế trước khi tiếp tục.")
@@ -288,8 +303,72 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val r=try{request("api/b3/simple-plan/save",data)}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;if(knownRejected(e)){clearPending();if(e is ApiError && e.code in listOf("STALE_SUFFIX","PLAN_EXISTS")){val status=request("api/b3/simple-plan/status",obj("token" to importToken));minimum=status.getLong("minimum");workers=status.items("workers");existing=status.items("existing");acknowledged=existing.isEmpty()};throw e};show("11");notice("Chưa xác định kết quả lưu kế hoạch.");return@run}
         val saved=r.o("plan").s("code");clearPending();clearPlanning();show("02");notice("Đã lưu kế hoạch $saved.",true)
     }
+
+    private fun parsePlan(j:JSONObject)=PlanSummary(j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getInt("executed_count"),j.getInt("exported_count"),j.getInt("pending_count"))
+    private fun parseItem(j:JSONObject)=ExportItem(j.getString("kind"),j.getLong("history_id"),j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getString("product_code"),j.s("product_name"),j.getLong("length_m"),if(j.isNull("start_marker"))null else j.getLong("start_marker"),if(j.isNull("end_marker"))null else j.getLong("end_marker"),j.s("source_code"),j.s("performed_by"),j.s("performed_at"),j.getBoolean("exported"),j.s("exported_by"),j.s("exported_at"))
+    private fun buildCutLabels(j:JSONObject):List<LabelPayload>{
+        val e=j.o("export_segment")
+        val seg=ExportSegmentLabel(e.getLong("history_id"),e.getString("product_code"),e.s("product_name"),e.getLong("length_m"),e.getLong("start_marker"),e.getLong("end_marker"),e.getLong("source_id"),e.s("source_code"),e.getString("plan_code"),e.s("customer"),e.s("performed_by"),e.s("performed_at"))
+        val rem=j.optJSONObject("remaining_reel")?.let{r->RemainingReelLabel(r.getString("raw_qr"),r.getString("product_code"),r.s("product_name"),r.getLong("source_id"),r.s("source_code"),r.getLong("length_m"),r.getLong("start_marker"),r.getLong("end_marker"),r.s("performed_by"),r.s("performed_at"))}
+        return TemCuonDayBuilder.build(CutLabelData(seg,rem))
+    }
+    private suspend fun loadB4Plans(){val r=request("api/b4/plans",query=mapOf("q" to b4Search));b4Plans=r.items("plans").map(::parsePlan);val invalid=r.optJSONArray("invalid_plan_ids")?.length()?:0;if(invalid>0)notice("Có $invalid kế hoạch có dữ liệu lịch sử không hợp lệ. Cần đối chiếu tại B2.")}
+    fun openB4()=run {require(exporter && pending==null && !journalFault){"Không thể mở chức năng xuất kho."};resetB4();show("B4-01");loadB4Plans()}
+    fun searchB4Plans()=run {require(screen=="B4-01" && exporter && pending==null && !journalFault);loadB4Plans()}
+    private suspend fun refreshB4(id:Long){val p=parsePlan(request("api/b4/plans/$id/summary").o("summary"));require(p.id==id);b4=b4.choosePlan(p);b4Generation++}
+    fun chooseB4Plan(id:Long)=run {require(screen=="B4-01" && exporter && pending==null && !journalFault && b4Plans.any{it.id==id});b4=B4State();b4Generation++;refreshB4(id)}
+    fun refreshB4Plan()=run{val p=b4.plan?:return@run;require(screen=="B4-01" && exporter && pending==null && !journalFault);b4=b4.copy(summaryFresh=false);refreshB4(p.id)}
+    fun resolveB4(raw:String,generation:Long=b4Generation){
+        if(!b4ScanAllowed || generation!=b4Generation)return
+        run {
+            val p=b4.plan?:return@run
+            require(raw.isNotBlank() && raw.length<=2000){"Mã QR không hợp lệ."}
+            b4=b4.copy(phase=B4Phase.RESOLVING);b4Generation++
+            try {val r=request("api/b4/scan/resolve",obj("plan_id" to p.id,"raw_qr" to raw.trim()));require(r.optBoolean("success"));b4=b4.review(parseItem(r.o("item")),r.getString("snapshot"),raw.trim());show("B4-02")}
+            catch(e:Exception){b4=b4.clearCandidate();throw e}
+        }
+    }
+    fun updateB4Note(value:String){if(screen=="B4-02" && !busy && b4.phase==B4Phase.REVIEW)b4=b4.copy(note=value)}
+    fun cancelB4Review(){if(busy||pending!=null||journalFault||b4.phase!=B4Phase.REVIEW)return;b4=b4.cancelReview();b4Generation++;clearMessage();show("B4-01")}
+    private fun b4Identity(b:JSONObject)=obj("plan_id" to b.getLong("plan_id"),"kind" to b.getString("kind"),"history_id" to b.getLong("history_id"),"raw_qr" to b.getString("raw_qr"),"snapshot" to b.getString("snapshot"))
+    private suspend fun finishB4(item:ExportItem,recovered:Boolean){
+        clearPending()
+        val old=b4.plan?.takeIf{it.id==item.planId}?:PlanSummary(item.planId,item.planCode,item.customer,0,0,0)
+        b4=B4State(plan=old,phase=B4Phase.READY,summaryFresh=false);b4Generation++;show("B4-01")
+        val time=try{java.time.Instant.parse(item.exportedAt).atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"))}catch(_:Exception){item.exportedAt}
+        val text=if(recovered)"Kiện đã xuất: ${item.exportedBy} · $time" else "Xác nhận xuất kho thành công · ${item.lengthM} m"
+        notice(text,true)
+        try{refreshB4(item.planId)}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;notice("$text. Chưa tải được tiến độ; hãy tải lại trước khi quét tiếp.",true)}
+    }
+    fun confirmB4(){
+        if(!b4ConfirmAllowed)return
+        run {
+            val item=b4.item?:return@run
+            val b=obj("plan_id" to item.planId,"kind" to item.kind,"history_id" to item.historyId,"raw_qr" to b4.rawQr,"snapshot" to b4.snapshot,"note" to b4.note)
+            b4=b4.copy(phase=B4Phase.SAVING);b4Generation++
+            remember("EXPORT",JSONObject(b.toString()).put("display_plan",item.planCode).put("display_length",item.lengthM))
+            try{
+                val r=request("api/b4/confirm",b);val saved=parseItem(r.o("item"));require(r.optBoolean("success") && B4RecoveryRules.verifiedExport(saved,item.kind,item.historyId,item.planId))
+                finishB4(saved,false)
+            }catch(e:Exception){
+                if(e is kotlinx.coroutines.CancellationException)throw e
+                if(pending!=null && e is ApiError && B4RecoveryRules.definitiveRejection(e.writeOutcome)) {clearPending();b4=b4.clearCandidate();b4Generation++;show("B4-01");notice(e.message.orEmpty())}
+                else if(pending!=null){b4=b4.copy(phase=B4Phase.RECOVERY);show("11");notice("Chưa xác định kết quả xuất kho. Kiểm tra trạng thái trước khi tiếp tục.")}
+                else throw e
+            }
+        }
+    }
+    private suspend fun recoverB4(b:JSONObject){
+        require(exporter){"Không có quyền xác minh xuất kho."}
+        val r=request("api/b4/recovery/status",b4Identity(b))
+        if(r.optBoolean("success") && r.s("state")=="EXPORTED"){
+            val i=parseItem(r.o("item"));require(B4RecoveryRules.verifiedExport(i,b.getString("kind"),b.getLong("history_id"),b.getLong("plan_id"))){"Thông tin phục hồi không khớp."}
+            finishB4(i,true)
+        }else notice("Chưa xác minh được kiện đã xuất (${r.s("state")}). Không gửi lại tự động; cần đối chiếu.")
+    }
+
     fun back(){
         if(busy||pending!=null||journalFault)return
-        clearMessage();when(screen){"02"->logout();"03"->if(planner)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"12A"->show("02");"12B"->{clearPlanning();show("12A")}}
+        clearMessage();when(screen){"02"->logout();"03"->if(planner)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"B4-01"->{resetB4();show("02")};"B4-02"->cancelB4Review();"12A"->show("02");"12B"->{clearPlanning();show("12A")}}
     }
 }

@@ -1,0 +1,28 @@
+<?php
+namespace Tests\Support;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Database\Schema\Blueprint;
+trait CreatesB4Schema
+{
+    use CreatesFactoryFlowSchema;
+    protected function createB4Schema(bool $migrate=true):void
+    {
+        // The inherited helper drops tables: force and verify isolated memory first.
+        config(['database.default'=>'sqlite','database.connections.sqlite.database'=>':memory:','database.connections.sqlite.url'=>null,'app.key'=>'base64:'.base64_encode(str_repeat('q',32))]);
+        DB::purge('sqlite');
+        $db=DB::connection()->getPdo();
+        $list=$db->query('PRAGMA database_list')->fetchAll(\PDO::FETCH_ASSOC);
+        if(count($list)!==1 || $list[0]['file']!=='')throw new \RuntimeException('Test requires isolated SQLite memory DB');
+        $this->createFactoryFlowSchema();
+        Schema::create('roles',function(Blueprint $t){$t->increments('role_id');$t->string('role_name')->unique();});
+        Schema::create('user_roles',function(Blueprint $t){$t->integer('user_id');$t->integer('role_id');$t->primary(['user_id','role_id']);});
+        DB::unprepared("CREATE TABLE B3ThaoTac(ThuTu INTEGER PRIMARY KEY AUTOINCREMENT, MaThaoTac TEXT NOT NULL UNIQUE,Loai TEXT NOT NULL CHECK(Loai IN('TAKE','CUT')),LichSu_ID INTEGER NOT NULL,KeHoach_ID INTEGER NOT NULL,KeHoachHang_ID INTEGER NOT NULL,TonCuonLe_ID INTEGER,TTCuonDay_ID INTEGER NOT NULL,QuyCachCuonChan_ID INTEGER,RawQr TEXT NOT NULL,NguoiGuiGoc_ID INTEGER NOT NULL,NguoiGuiGoc TEXT NOT NULL,TrangThai TEXT NOT NULL CHECK(TrangThai IN('ACTIVE','HUY')),TruocJson TEXT NOT NULL,SauJson TEXT NOT NULL,UNIQUE(Loai,LichSu_ID))");
+        if($migrate)$this->applyB4Schema();
+        B4Fixture::insert($db);
+    }
+    protected function applyB4Schema():void
+    {
+        DB::connection()->getPdo()->exec(file_get_contents(base_path('database/sql/Migration_B4_20261208.sql')));
+    }
+}

@@ -41,6 +41,7 @@ class QrResolver
         $first = trim(substr($raw, 0, $separator));
         if ($first === '') throw B3Exception::make('QR_INVALID_FORMAT', 'Mã QR không đúng định dạng.');
 
+        if (strcasecmp($first, 'xuat') === 0) throw B3Exception::make('QR_INVALID_FORMAT','Tem xuất kho không dùng để cắt dây.');
         return strcasecmp($first, 'cuontp') === 0 ? $raw : $first;
     }
 
