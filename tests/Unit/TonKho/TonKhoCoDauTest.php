@@ -233,4 +233,81 @@ ORDER BY g.SanPhamId, g.ChieuDai, g.Lot;";
         $this->assertSame('L1', $nguon[0]['Lot']);
         $this->assertSame('E7-L1/2', $nguon[0]['MaBin']);
     }
+
+    /** GiaTriHieuLucLayCuonSql và GiaTriHieuLucCatSql của C# (TonKhoCoDau.cs dòng 243–266) sau khi ghép hằng, dán nguyên văn (CRLF thành LF). */
+    public function test_sql_hieu_luc_khop_nguyen_van_csharp(): void
+    {
+        $dieuKien = "kk.TrangThai IN ('DA_DUYET','DA_DUYET_CO_LOI')
+                 AND h.TrangThaiApDung IN ('DA_AP_DUNG','LOI_TON_0')
+               ORDER BY kk.ThoiGianDuyet DESC, kk.id DESC, h.id DESC LIMIT 1";
+        $laThieu = "hl.TrangThaiApDung='LOI_TON_0' OR hl.TrangThaiKiemDem='MAC_DINH_0'";
+        $layCuon = "(SELECT CASE WHEN ".$laThieu."
+            THEN 0 ELSE hl.SoLuongThucTe*COALESCE(cd.ChieuDai_1cuon,0) END
+            FROM KiemKeKhoChiTiet hl
+            WHERE hl.id=(SELECT h.id FROM KiemKeKhoChiTiet h JOIN KiemKeKho kk ON kk.id=h.KiemKeKho_ID
+               WHERE h.LoaiDoiTuong='CHO_XUAT_CHAN' AND h.LichSuLayCuon_ID=ls.id
+                 AND ".$dieuKien."))";
+        $cat = "(SELECT CASE WHEN ".$laThieu."
+            THEN 0 ELSE hl.ChieuDaiThucTe END
+            FROM KiemKeKhoChiTiet hl
+            WHERE hl.id=(SELECT h.id FROM KiemKeKhoChiTiet h JOIN KiemKeKho kk ON kk.id=h.KiemKeKho_ID
+               WHERE h.LoaiDoiTuong='CHO_XUAT_LE' AND h.LichSuCat_ID=ls.id
+                 AND ".$dieuKien."))";
+        $this->assertSame($layCuon, TonKhoCoDau::GIA_TRI_HIEU_LUC_LAY_CUON_SQL);
+        $this->assertSame($cat, TonKhoCoDau::GIA_TRI_HIEU_LUC_CAT_SQL);
+    }
+
+    /**
+     * Đợt: [id, TrangThai, ThoiGianDuyet]. Dòng: [id, đợt, ApDung, KiemDem, SoLuongThucTe, ChieuDaiThucTe].
+     * Dòng trỏ tới kiện đang xét ($loai, $lichSuId). LichSuLayCuon 1 → TTCuonDay 500 m; 2 → ChieuDai_1cuon NULL.
+     */
+    public static function bangKienThieu(): array
+    {
+        $duyet = [[1, 'DA_DUYET', '2026-12-20T10:00:00.000Z']];
+        return [
+            'cắt LOI_TON_0' => ['le', 1, $duyet, [[1, 1, 'LOI_TON_0', 'CHUA_KIEM', null, null]], true],
+            'cắt MAC_DINH_0' => ['le', 1, $duyet, [[1, 1, 'DA_AP_DUNG', 'MAC_DINH_0', null, null]], true],
+            'cắt đếm 140 m' => ['le', 1, $duyet, [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', null, 140]], false],
+            'cắt đếm 0 m' => ['le', 1, $duyet, [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', null, 0]], true],
+            'lấy nguyên 0 cuộn' => ['chan', 1, $duyet, [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', 0, null]], true],
+            'lấy nguyên 1 cuộn 500 m' => ['chan', 1, $duyet, [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', 1, null]], false],
+            'lấy nguyên 1 cuộn, chiều dài NULL' => ['chan', 2, $duyet, [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', 1, null]], true],
+            'đợt đang kiểm' => ['le', 1, [[1, 'DANG_KIEM_KE', null]], [[1, 1, 'LOI_TON_0', 'CHUA_KIEM', null, null]], false],
+            'dòng chờ duyệt' => ['le', 1, $duyet, [[1, 1, 'CHO_DUYET', 'MAC_DINH_0', null, null]], false],
+            'đợt sau kiểm lại được' => ['le', 1, [[1, 'DA_DUYET', '2026-12-20T10:00:00.000Z'], [2, 'DA_DUYET_CO_LOI', '2026-12-21T10:00:00.000Z']],
+                [[1, 1, 'LOI_TON_0', 'CHUA_KIEM', null, null], [2, 2, 'DA_AP_DUNG', 'DA_KIEM', null, 100]], false],
+            'đợt sau ghi 0' => ['le', 1, [[1, 'DA_DUYET', '2026-12-21T10:00:00.000Z'], [2, 'DA_DUYET', '2026-12-20T10:00:00.000Z']],
+                [[1, 1, 'LOI_TON_0', 'CHUA_KIEM', null, null], [2, 2, 'DA_AP_DUNG', 'DA_KIEM', null, 100]], true],
+            'cùng giờ duyệt, đợt id lớn ghi 0' => ['le', 1, [[1, 'DA_DUYET', '2026-12-20T10:00:00.000Z'], [2, 'DA_DUYET', '2026-12-20T10:00:00.000Z']],
+                [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', null, 100], [2, 2, 'LOI_TON_0', 'CHUA_KIEM', null, null]], true],
+            'không có dòng kiểm kê' => ['le', 1, $duyet, [], false],
+            'áp dụng mà số thực tế NULL' => ['chan', 1, $duyet, [[1, 1, 'DA_AP_DUNG', 'DA_KIEM', null, null]], false],
+        ];
+    }
+
+    #[DataProvider('bangKienThieu')]
+    public function test_la_thieu_sau_kiem_ke(string $loai, int $lichSuId, array $dot, array $dong, bool $mongDoi): void
+    {
+        $pdo = new \PDO('sqlite::memory:');
+        $pdo->exec(\Tests\Support\B4Fixture::KIEM_KE_DDL);
+        $pdo->exec('CREATE TABLE LichSuCat(id INTEGER PRIMARY KEY); CREATE TABLE LichSuLayCuon(id INTEGER PRIMARY KEY, TTCuonDay_ID INTEGER);
+            CREATE TABLE TTCuonDay(id INTEGER PRIMARY KEY, ChieuDai_1cuon INTEGER);
+            INSERT INTO LichSuCat VALUES(1); INSERT INTO TTCuonDay VALUES(1,500),(2,NULL); INSERT INTO LichSuLayCuon VALUES(1,1),(2,2);');
+        foreach ($dot as [$id, $trangThai, $duyet]) {
+            $pdo->prepare("INSERT INTO KiemKeKho(id,MaDot,NgayKiemKe,TrangThai,ThoiGianDuyet,NguoiTao_ID,NguoiTao) VALUES(?,?,'2026-12-20',?,?,1,'qa')")
+                ->execute([$id, 'KK'.$id, $trangThai, $duyet]);
+        }
+        foreach ($dong as [$id, $dotId, $apDung, $kiemDem, $soLuong, $chieuDai]) {
+            $pdo->prepare('INSERT INTO KiemKeKhoChiTiet(id,KiemKeKho_ID,LoaiDoiTuong,KhoaDoiTuong,LichSuCat_ID,LichSuLayCuon_ID,TrangThaiApDung,TrangThaiKiemDem,SoLuongThucTe,ChieuDaiThucTe) VALUES(?,?,?,?,?,?,?,?,?,?)')
+                ->execute([$id, $dotId, $loai === 'le' ? 'CHO_XUAT_LE' : 'CHO_XUAT_CHAN', 'K'.$id, $loai === 'le' ? $lichSuId : null,
+                    $loai === 'chan' ? $lichSuId : null, $apDung, $kiemDem, $soLuong, $chieuDai]);
+        }
+        $this->assertSame($mongDoi, TonKhoCoDau::laThieuSauKiemKe($pdo, $loai, $lichSuId));
+    }
+
+    public function test_la_thieu_loai_sai_bao_loi(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        TonKhoCoDau::laThieuSauKiemKe(new \PDO('sqlite::memory:'), 'khac', 1);
+    }
 }

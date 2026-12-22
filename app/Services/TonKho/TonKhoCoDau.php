@@ -181,4 +181,43 @@ final class TonKhoCoDau
         if ($coMauThuan) return ['ThucTe' => $thucTe, 'DatTruoc' => $datTruoc, 'KhaDung' => 0, 'Thieu' => max(0, $datTruoc)];
         return ['ThucTe' => $thucTe, 'DatTruoc' => $datTruoc, 'KhaDung' => $khaDung, 'Thieu' => $thieu];
     }
+
+    // Kết quả kiểm kê hiệu lực của kiện chờ xuất: chép nguyên văn C# dòng 243–266 (DieuKienHieuLucSql, LaThieuHieuLucSql,
+    // GiaTriHieuLucLayCuonSql, GiaTriHieuLucCatSql), chỉ đổi CRLF thành LF. Biểu thức tương quan với bí danh ls (LichSuLayCuon
+    // hoặc LichSuCat) và cd (TTCuonDay của kiện lấy nguyên). NULL = không có kết quả hiệu lực.
+    private const DIEU_KIEN_HIEU_LUC_SQL = "kk.TrangThai IN ('DA_DUYET','DA_DUYET_CO_LOI')
+                 AND h.TrangThaiApDung IN ('DA_AP_DUNG','LOI_TON_0')
+               ORDER BY kk.ThoiGianDuyet DESC, kk.id DESC, h.id DESC LIMIT 1";
+    private const LA_THIEU_HIEU_LUC_SQL = "hl.TrangThaiApDung='LOI_TON_0' OR hl.TrangThaiKiemDem='MAC_DINH_0'";
+
+    public const GIA_TRI_HIEU_LUC_LAY_CUON_SQL = "(SELECT CASE WHEN ".self::LA_THIEU_HIEU_LUC_SQL."
+            THEN 0 ELSE hl.SoLuongThucTe*COALESCE(cd.ChieuDai_1cuon,0) END
+            FROM KiemKeKhoChiTiet hl
+            WHERE hl.id=(SELECT h.id FROM KiemKeKhoChiTiet h JOIN KiemKeKho kk ON kk.id=h.KiemKeKho_ID
+               WHERE h.LoaiDoiTuong='CHO_XUAT_CHAN' AND h.LichSuLayCuon_ID=ls.id
+                 AND ".self::DIEU_KIEN_HIEU_LUC_SQL."))";
+
+    public const GIA_TRI_HIEU_LUC_CAT_SQL = "(SELECT CASE WHEN ".self::LA_THIEU_HIEU_LUC_SQL."
+            THEN 0 ELSE hl.ChieuDaiThucTe END
+            FROM KiemKeKhoChiTiet hl
+            WHERE hl.id=(SELECT h.id FROM KiemKeKhoChiTiet h JOIN KiemKeKho kk ON kk.id=h.KiemKeKho_ID
+               WHERE h.LoaiDoiTuong='CHO_XUAT_LE' AND h.LichSuCat_ID=ls.id
+                 AND ".self::DIEU_KIEN_HIEU_LUC_SQL."))";
+
+    /**
+     * Kiện chờ xuất có kết quả kiểm kê hiệu lực bằng 0 (KetQuaKiemKeHieuLuc.LaThieu của C#).
+     * $loai: 'chan' (LichSuLayCuon) hoặc 'le' (LichSuCat). Không có kết quả hiệu lực → false.
+     */
+    public static function laThieuSauKiemKe(\PDO $db, string $loai, int $lichSuId): bool
+    {
+        $sql = match ($loai) {
+            'chan' => 'SELECT '.self::GIA_TRI_HIEU_LUC_LAY_CUON_SQL.' FROM LichSuLayCuon ls LEFT JOIN TTCuonDay cd ON cd.id=ls.TTCuonDay_ID WHERE ls.id=?',
+            'le' => 'SELECT '.self::GIA_TRI_HIEU_LUC_CAT_SQL.' FROM LichSuCat ls WHERE ls.id=?',
+            default => throw new \InvalidArgumentException('Loại lịch sử không hợp lệ: '.$loai),
+        };
+        $q = $db->prepare($sql);
+        $q->execute([$lichSuId]);
+        $giaTri = $q->fetchColumn();
+        return $giaTri !== false && $giaTri !== null && (float) $giaTri == 0.0;
+    }
 }

@@ -199,6 +199,47 @@ nổi trên màn B4-01 sau khi chuyển màn. Thành công: "Đã xác nhận xu
 - Quy cách không mâu thuẫn hiển thị như cũ. Cảnh báo khác (nhóm âm, nguồn thường âm) không thuộc mô phỏng đã duyệt nên chưa hiện.
 - Cố lưu vẫn bị máy chủ từ chối như đợt 1, thông báo đỏ cố định ở đầu màn như cách báo lỗi hiện có.
 
+### 7.4. Đợt 4 — kiện thiếu sau kiểm kê trong tiến độ B4 (bổ sung 22/12)
+
+Anh chọn lựa chọn A ngày 22/12 ("đồng ý", sau ví dụ bằng số). Mô phỏng: bản 2 của màn tiến độ trong
+https://claude.ai/artifact/WMzH9pmHaYChA2WWXjcNge. Mục tiêu: tiến độ B4 trên Android khớp C# (`LapKeHoachCatDay_DB.GanTienDoXuat`,
+`LaySoKienThieuLayNguyen`), chỉ đọc kết quả kiểm kê, không ghi gì và không đổi cấu trúc CSDL.
+
+**Định nghĩa (chép từ C#).** Kiện thiếu = kiện đã thực hiện hợp lệ, chưa xuất (`FlgXuatKho = 0`), có kết quả kiểm kê hiệu lực bằng 0.
+Kết quả hiệu lực lấy theo `TonKhoCoDau.cs` dòng 238–266 (`DieuKienHieuLucSql`, `LaThieuHieuLucSql`, `GiaTriHieuLucLayCuonSql`, `GiaTriHieuLucCatSql`):
+dòng `KiemKeKhoChiTiet` mới nhất theo `KiemKeKho.ThoiGianDuyet DESC, kk.id DESC, h.id DESC`, đợt `DA_DUYET`/`DA_DUYET_CO_LOI`,
+dòng `DA_AP_DUNG`/`LOI_TON_0`. Giá trị = 0 nếu `LOI_TON_0` hoặc `MAC_DINH_0`; ngược lại `ChieuDaiThucTe` (đoạn cắt, `CHO_XUAT_LE`, `LichSuCat_ID`)
+hoặc `SoLuongThucTe × COALESCE(ChieuDai_1cuon,0)` (lấy nguyên, `CHO_XUAT_CHAN`, `LichSuLayCuon_ID`). NULL = không có kết quả, kiện không thiếu.
+Đợt đang kiểm, đợt hủy, dòng `CHO_DUYET` không có tác dụng. Đợt duyệt sau kiểm lại được thì hết thiếu. Đã xuất thì không còn là kiện thiếu.
+
+**Backend**
+- `TonKhoCoDau.php` thêm các hằng SQL trên, chép **nguyên văn** chuỗi C# sau khi ghép (giữ xuống dòng và khoảng trắng), và
+  `laThieuSauKiemKe(\PDO $db, string $loai, int $lichSuId): bool` (`$loai` là `chan` hoặc `le` như `ExportRepository`): chạy biểu thức
+  giá trị với `ls` là dòng lịch sử đó (`LEFT JOIN TTCuonDay cd` cho lấy nguyên), trả `true` khi giá trị khác NULL và bằng 0.
+- `ExportRepository::summary`: với mỗi kiện chưa xuất, gọi hàm trên. Thêm `missing_count` và `missing` trong `whole`/`cut` của từng sản phẩm.
+  `pending_count = executed_count − exported_count − missing_count`. Các trường cũ giữ nguyên nghĩa và tên.
+- `summaries` (danh sách kế hoạch) giữ kế hoạch khi `pending_count + missing_count > 0`, để kiện thiếu tìm lại được vẫn quét và xác nhận xuất như cũ
+  (C# cũng không chặn). Nếu lọc theo `pending_count` thì kế hoạch chỉ còn kiện thiếu sẽ biến khỏi danh sách (đề xuất của tôi).
+- Quét, `resolve`, `confirm`, phục hồi: không đổi.
+- Bảng `KiemKeKho`/`KiemKeKhoChiTiet` phải có (CSDL đã áp `Migration_KiemKe_20261217.sql`, đúng quy định chung). Không thêm kiểm tra bảng tồn tại.
+
+**Android** (chỉ sửa file đã có)
+- `PlanSummary` thêm `missing` (mặc định 0); bất biến đổi thành `executed = exported + pending + missing`. `TienDoLoai` thêm `missing` (mặc định 0).
+- Tóm tắt (`/summary`) bắt buộc có `missing_count`; danh sách kế hoạch và `missing` trong sản phẩm thiếu thì coi là 0.
+- Màn B4-01 theo mô phỏng bản 2, chỉ khi `missing > 0`: ô cam ngay dưới dòng "Kế hoạch … kiện", chữ đậm "Thiếu sau kiểm kê: {missing} kiện."
+  rồi "Đã thực hiện, chưa xuất, kiểm kê đã duyệt ghi 0. Không tính vào Chờ xuất."; bảng từng sản phẩm thêm cột "Thiếu" (chữ cam).
+  "Chờ xuất" hiện `pending` máy chủ trả (đã trừ kiện thiếu). `missing = 0` thì màn y như hiện nay. Mẫu số và thanh tiến độ không đổi.
+
+**Kiểm thử**
+- Đơn vị: hằng SQL PHP bằng đúng chuỗi C# dán nguyên văn; bảng tình huống: LOI_TON_0 → thiếu; MAC_DINH_0 → thiếu; đếm 140 m → không;
+  lấy nguyên đếm 0 cuộn → thiếu, 1 cuộn → không; đợt chưa duyệt hay dòng CHO_DUYET → không; đợt duyệt mới hơn kiểm lại được → không;
+  hai đợt cùng `ThoiGianDuyet` → đợt id lớn hơn thắng; không có dòng kiểm kê → không.
+- Tính năng (`ExportPlanTest`): ví dụ đã gửi anh: 1 đoạn thiếu → `pending` giảm 1, `missing_count` 1, cột cắt lẻ thiếu 1; xuất kiện đó → thiếu 0, đã xuất +1;
+  mọi kiện còn lại đều thiếu → kế hoạch vẫn có trong danh sách với `pending_count` 0.
+- Android: test JVM cho bất biến mới và giá trị mặc định.
+- Đối chiếu trên bản sao `real-b4-test - Copy.db` đã áp hai migration kiểm kê: thêm vài dòng kiểm kê giả lên kiện chờ xuất thật,
+  so `laThieuSauKiemKe` với kết quả chạy chính `KetQuaKiemKeHieuLucSql` của C# trên cùng file.
+
 ## 8. Kiểm thử
 
 Test viết trước (TDD), chạy PHPUnit trên SQLite `:memory:` theo `phpunit.xml` và các helper schema có sẵn trong `tests/Support`.

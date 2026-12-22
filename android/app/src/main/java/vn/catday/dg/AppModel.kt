@@ -310,11 +310,11 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val saved=r.o("plan").s("code");clearPending();clearPlanning();show("02");notice("Đã lưu kế hoạch $saved.",true)
     }
 
-    private fun parseTienDoLoai(j:JSONObject)=TienDoLoai(j.getInt("planned"),j.getInt("executed"),j.getInt("exported"))
+    private fun parseTienDoLoai(j:JSONObject)=TienDoLoai(j.getInt("planned"),j.getInt("executed"),j.getInt("exported"),j.optInt("missing",0))
     private fun parsePlan(j:JSONObject)=PlanSummary(j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getInt("executed_count"),j.getInt("exported_count"),j.getInt("pending_count"),j.optInt("planned_count",0),
-        j.items("products").map{p->TienDoSanPham(p.s("product_code"),p.s("product_name"),parseTienDoLoai(p.o("whole")),parseTienDoLoai(p.o("cut")))})
-    /** Tóm tắt một kế hoạch bắt buộc có số kế hoạch và danh sách sản phẩm (danh sách kế hoạch thì không). */
-    private fun parseSummary(j:JSONObject):PlanSummary{require(j.has("planned_count") && j.has("products")){"Tiến độ thiếu số kế hoạch. Cập nhật máy chủ."};return parsePlan(j)}
+        j.items("products").map{p->TienDoSanPham(p.s("product_code"),p.s("product_name"),parseTienDoLoai(p.o("whole")),parseTienDoLoai(p.o("cut")))},j.optInt("missing_count",0))
+    /** Tóm tắt một kế hoạch bắt buộc có số kế hoạch, danh sách sản phẩm và số kiện thiếu (danh sách kế hoạch thì không). */
+    private fun parseSummary(j:JSONObject):PlanSummary{require(j.has("planned_count") && j.has("products") && j.has("missing_count")){"Tiến độ thiếu số kế hoạch. Cập nhật máy chủ."};return parsePlan(j)}
     private fun parseItem(j:JSONObject)=ExportItem(j.getString("kind"),j.getLong("history_id"),j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getString("product_code"),j.s("product_name"),j.getLong("length_m"),if(j.isNull("start_marker"))null else j.getLong("start_marker"),if(j.isNull("end_marker"))null else j.getLong("end_marker"),j.s("source_code"),j.s("performed_by"),j.s("performed_at"),j.getBoolean("exported"),j.s("exported_by"),j.s("exported_at"),j.getLong("revision"),j.getLong("planned_length_m"),j.getBoolean("length_mismatch"))
     private fun buildCutLabels(j:JSONObject):List<LabelPayload>{
         val e=j.o("export_segment")

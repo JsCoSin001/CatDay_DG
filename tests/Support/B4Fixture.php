@@ -9,6 +9,78 @@ final class B4Fixture
     public const WHOLE_QR='cuontp;B4TEST;500;FIXTURE-ONE';
     public const PART_QR='xuat;v1;le;900001;B4.TEST;200;500;300;900001;B4_QA_01';
     public const LAST_QR='xuat;v1;le;900002;B4.TEST;200;200;0;900002;B4_QA_01';
+    /** Hai bảng kiểm kê chép nguyên văn DG_TonKhoBTP_v02/database/Migration_KiemKe_20261217.sql dòng 25–93 (CRLF đổi thành LF). */
+    public const KIEM_KE_DDL=<<<'SQL'
+CREATE TABLE KiemKeKho(
+    id INTEGER PRIMARY KEY,
+    MaDot TEXT NOT NULL UNIQUE,
+    NgayKiemKe TEXT NOT NULL,
+    TrangThai TEXT NOT NULL DEFAULT 'DANG_KIEM_KE'
+        CHECK (TrangThai IN ('DANG_KIEM_KE','DA_XAC_NHAN','DA_DUYET','DA_DUYET_CO_LOI','HUY')),
+    ThoiGianBatDau TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    ThoiGianXacNhan TEXT NULL,
+    ThoiGianDuyet TEXT NULL,
+    NguoiTao_ID INTEGER NOT NULL,
+    NguoiDuyet_ID INTEGER NULL,
+    NguoiTao TEXT NOT NULL,
+    NguoiDuyet TEXT NULL,
+    GhiChu TEXT NULL,
+    PhienBan INTEGER NOT NULL DEFAULT 0
+);
+
+-- 2. Chi tiết đợt kiểm kê (handoff 7.2). Khóa ngoài RESTRICT: không xóa đợt còn dòng chi tiết.
+CREATE TABLE KiemKeKhoChiTiet(
+    id INTEGER PRIMARY KEY,
+    KiemKeKho_ID INTEGER NOT NULL REFERENCES KiemKeKho(id) ON DELETE RESTRICT,
+    LoaiDoiTuong TEXT NOT NULL
+        CHECK (LoaiDoiTuong IN ('CUON_CHAN','CUON_LE','CHO_XUAT_CHAN','CHO_XUAT_LE','CHUA_DINH_DANH')),
+    KhoaDoiTuong TEXT NOT NULL,
+    DanhSachSP_ID INTEGER NULL,
+    TTThanhPham_ID INTEGER NULL,
+    TTCuonDay_ID INTEGER NULL,
+    TonCuonLe_ID INTEGER NULL,
+    LichSuCat_ID INTEGER NULL,
+    LichSuLayCuon_ID INTEGER NULL,
+    Lot TEXT NULL,
+    MaBin TEXT NULL,
+    MaCuon TEXT NULL,
+    MaSP TEXT NULL,
+    TenSP TEXT NULL,
+    QuyCach INTEGER NULL,
+    SoLuongHeThong INTEGER NULL,
+    SoDauHeThong INTEGER NULL,
+    SoCuoiHeThong INTEGER NULL,
+    ChieuDaiHeThong INTEGER NULL,
+    TrangThaiHeThong TEXT NULL,
+    SoLuongThucTe INTEGER NULL
+        CHECK (SoLuongThucTe IS NULL OR (typeof(SoLuongThucTe)='integer' AND SoLuongThucTe BETWEEN 0 AND 2147483647)),
+    SoDauThucTe INTEGER NULL
+        CHECK (SoDauThucTe IS NULL OR (typeof(SoDauThucTe)='integer' AND SoDauThucTe BETWEEN 0 AND 2147483647)),
+    SoCuoiThucTe INTEGER NULL
+        CHECK (SoCuoiThucTe IS NULL OR (typeof(SoCuoiThucTe)='integer' AND SoCuoiThucTe BETWEEN 0 AND 2147483647)),
+    ChieuDaiThucTe INTEGER NULL
+        CHECK (ChieuDaiThucTe IS NULL OR (typeof(ChieuDaiThucTe)='integer' AND ChieuDaiThucTe BETWEEN 0 AND 2147483647)),
+    HeSoChieu INTEGER NULL CHECK (HeSoChieu IN (-1,1)),
+    TrangThaiKiemDem TEXT NOT NULL DEFAULT 'CHUA_KIEM'
+        CHECK (TrangThaiKiemDem IN ('CHUA_KIEM','DA_KIEM','MAC_DINH_0')),
+    CachKiemDem TEXT NULL
+        CHECK (CachKiemDem IN ('QUET_LAN_LUOT','NHAP_SO_LUONG','HIEU_CHINH_MOC')),
+    QrDaQuetJson TEXT NOT NULL DEFAULT '[]',
+    DuLieuNguonJson TEXT NOT NULL DEFAULT '{}',
+    CanhBaoJson TEXT NOT NULL DEFAULT '[]',
+    TrangThaiApDung TEXT NOT NULL DEFAULT 'CHO_DUYET'
+        CHECK (TrangThaiApDung IN ('CHO_DUYET','DA_AP_DUNG','LOI_TON_0')),
+    MaLoi TEXT NULL,
+    NoiDungLoi TEXT NULL,
+    NguoiKiemKe_ID INTEGER NULL,
+    NguoiKiemKe TEXT NULL,
+    ThoiGianKiemKe TEXT NULL,
+    ThoiGianApDung TEXT NULL,
+    GhiChu TEXT NULL,
+    PhienBan INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (KiemKeKho_ID, KhoaDoiTuong)
+);
+SQL;
     public static function insert(\PDO $db): void
     {
         $q=function(string $sql,array $p=[])use($db){$s=$db->prepare($sql);$s->execute($p);return $s->fetchAll(\PDO::FETCH_ASSOC);};

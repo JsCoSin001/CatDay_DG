@@ -34,6 +34,8 @@ BEGIN
  INSERT INTO B3PhienBanDuLieu(Khoa,GiaTri) VALUES('REEL:' || NEW.TonCuonLe_ID,1) ON CONFLICT(Khoa) DO UPDATE SET GiaTri=GiaTri+1;
 END;");
         if($migrate)$this->applyB4Schema();
+        // Bảng kiểm kê (CSDL đích phải đã áp Migration_KiemKe_20261217.sql); tóm tắt B4 đọc kiện thiếu từ đây.
+        $db->exec(B4Fixture::KIEM_KE_DDL);
         B4Fixture::insert($db);
     }
     protected function applyB4Schema():void

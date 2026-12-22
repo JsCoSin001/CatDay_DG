@@ -52,9 +52,9 @@ final class ExportRepository
     {
         $p=$this->rows("SELECT * FROM KeHoach WHERE id=? AND TrangThai='ACTIVE'",[$planId])[0]??null;
         if (!$p) throw B3Exception::make('EXPORT_NOT_FOUND','Không tìm thấy kế hoạch hợp lệ.',404);
-        $all=0;$done=0;$products=[];
+        $all=0;$done=0;$missing=0;$products=[];
         // Mẫu số theo sản phẩm: số cuộn lấy nguyên kế hoạch và số đoạn cắt kế hoạch của các dòng kế hoạch.
-        $rong=['planned'=>0,'executed'=>0,'exported'=>0];
+        $rong=['planned'=>0,'executed'=>0,'exported'=>0,'missing'=>0];
         foreach($this->rows('SELECT h.DanhSachMaSP_ID product_id,sp.Ma product_code,sp.Ten product_name,
                 COALESCE((SELECT SUM(q.SoLuongCuonCanLay) FROM KeHoachHangQuyCachCuonChan q WHERE q.KeHoachHang_ID=h.id),0) whole_planned,
                 (SELECT COUNT(*) FROM KeHoachCatChiTiet d JOIN KeHoachCatNhom n ON n.id=d.KeHoachCatNhom_ID WHERE n.KeHoachHang_ID=h.id) cut_planned
@@ -67,17 +67,20 @@ final class ExportRepository
             foreach($this->rows($sql,[$planId]) as $r) { $item=$this->candidate($kind,(int)$r['id']); if(!$item) self::bad(); $all++; if($item['exported'])$done++;
                 $loai=$kind==='chan'?'whole':'cut';$products[$item['product_id']]['product_id']??=$item['product_id'];
                 $products[$item['product_id']]+=['product_code'=>$item['product_code'],'product_name'=>$item['product_name'],'whole'=>$rong,'cut'=>$rong];
-                $products[$item['product_id']][$loai]['executed']++; if($item['exported'])$products[$item['product_id']][$loai]['exported']++; }
+                $products[$item['product_id']][$loai]['executed']++; if($item['exported'])$products[$item['product_id']][$loai]['exported']++;
+                // Kiện thiếu (spec 7.4): đã thực hiện, chưa xuất, kết quả kiểm kê hiệu lực = 0. Không tính vào chờ xuất.
+                elseif(TonKhoCoDau::laThieuSauKiemKe($this->connection(),$kind,(int)$r['id'])){$missing++;$products[$item['product_id']][$loai]['missing']++;} }
         }
         $planned=array_sum(array_map(fn($x)=>$x['whole']['planned']+$x['cut']['planned'],$products));
-        return ['plan_id'=>$planId,'plan_code'=>$p['MaKeHoach'],'customer'=>$p['NguoiNhan'],'planned_count'=>$planned,'executed_count'=>$all,'exported_count'=>$done,'pending_count'=>$all-$done,'products'=>array_values($products)];
+        return ['plan_id'=>$planId,'plan_code'=>$p['MaKeHoach'],'customer'=>$p['NguoiNhan'],'planned_count'=>$planned,'executed_count'=>$all,'exported_count'=>$done,'pending_count'=>$all-$done-$missing,'missing_count'=>$missing,'products'=>array_values($products)];
     }
     public function summaries(string $q): array
     {
         $out=[];$valid=0;$invalid=0;
         foreach($this->rows("SELECT id FROM KeHoach WHERE TrangThai='ACTIVE' AND instr(MaKeHoach,?)>0 ORDER BY MaKeHoach,id",[$q]) as $p) {
             try {$s=$this->summary((int)$p['id']);} catch(B3Exception $e) {if($e->errorCode==='EXPORT_DATA_INVALID'||$e->errorCode==='EXPORT_QR_INVALID') { if($invalid++<100)$out[]=['plan_id'=>(int)$p['id'],'error_code'=>'EXPORT_DATA_INVALID']; continue; } throw $e;}
-            if($s['pending_count']>0){$out[]=$s;if(++$valid===100)break;}
+            // Giữ kế hoạch chỉ còn kiện thiếu để vẫn quét xuất được khi tìm lại kiện.
+            if($s['pending_count']+$s['missing_count']>0){$out[]=$s;if(++$valid===100)break;}
         }
         return $out;
     }

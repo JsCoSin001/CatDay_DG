@@ -31,6 +31,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -218,6 +221,10 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
             }
             if(moi&&p.planned>0){LinearProgressIndicator(progress={p.exported.toFloat()/p.planned},modifier=Modifier.fillMaxWidth(),color=Green);Small("Kế hoạch ${p.planned} kiện · số sau dấu / là số kiện kế hoạch")}
             else if(moi&&p.executed>0)LinearProgressIndicator(progress={p.exported.toFloat()/p.executed},modifier=Modifier.fillMaxWidth(),color=Green)
+            // Kiện thiếu sau kiểm kê (spec 7.4): chỉ hiện khi có, tiến độ đã cập nhật.
+            val coThieu=moi&&p.missing>0
+            if(coThieu)Text(buildAnnotatedString{withStyle(SpanStyle(fontWeight=FontWeight.Bold)){append("Thiếu sau kiểm kê: ${p.missing} kiện.")};append(" Đã thực hiện, chưa xuất, kiểm kê đã duyệt ghi 0. Không tính vào Chờ xuất.")},
+                fontSize=13.sp,color=Brown,modifier=Modifier.fillMaxWidth().background(Color(0xFFFFF4E5),RoundedCornerShape(8.dp)).border(1.dp,Color(0xFFF5C27A),RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=8.dp))
             if(p.products.isNotEmpty()){
                 var moSanPham by remember{mutableStateOf(true)}
                 HorizontalDivider()
@@ -225,8 +232,8 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
                 if(moSanPham)p.products.forEach{sp->
                     Column(Modifier.fillMaxWidth().border(1.dp,Line,RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
                         Text(sp.name,fontWeight=FontWeight.SemiBold,fontSize=14.sp);Small(sp.code)
-                        Row(Modifier.fillMaxWidth()){Spacer(Modifier.width(90.dp));Text("Đã làm",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f));Text("Đã xuất",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f))}
-                        sp.dong().forEach{(loai,v)->Row(Modifier.fillMaxWidth()){Text(loai,fontSize=13.sp,modifier=Modifier.width(90.dp));Text(if(moi)"${v.executed}/${v.planned}" else "—",fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Blue,textAlign=TextAlign.End,modifier=Modifier.weight(1f));Text(if(moi)"${v.exported}/${v.planned}" else "—",fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Green,textAlign=TextAlign.End,modifier=Modifier.weight(1f))}}
+                        Row(Modifier.fillMaxWidth()){Spacer(Modifier.width(90.dp));Text("Đã làm",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f));Text("Đã xuất",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f));if(coThieu)Text("Thiếu",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f))}
+                        sp.dong().forEach{(loai,v)->Row(Modifier.fillMaxWidth()){Text(loai,fontSize=13.sp,modifier=Modifier.width(90.dp));Text(if(moi)"${v.executed}/${v.planned}" else "—",fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Blue,textAlign=TextAlign.End,modifier=Modifier.weight(1f));Text(if(moi)"${v.exported}/${v.planned}" else "—",fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Green,textAlign=TextAlign.End,modifier=Modifier.weight(1f));if(coThieu)Text(v.missing.toString(),fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Orange,textAlign=TextAlign.End,modifier=Modifier.weight(1f))}}
                     }
                 }
             }
