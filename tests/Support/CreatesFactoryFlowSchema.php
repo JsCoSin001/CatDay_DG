@@ -23,6 +23,7 @@ trait CreatesFactoryFlowSchema
         });
         Schema::create('TTNhapKhoTP', function (Blueprint $t) {
             $t->increments('id'); $t->string('NgayNhapKho')->nullable(); $t->unsignedInteger('TTThanhPham_ID')->unique(); $t->string('TenSP')->default(''); $t->double('TongChieuDai')->default(0); $t->string('GhiChu')->default(''); $t->string('NguoiLam')->default(''); $t->string('DateInsert')->nullable();
+            $t->string('LoaiNhapKho')->default('SAN_XUAT');
         });
         Schema::create('TTCuonDay', function (Blueprint $t) {
             $t->increments('id'); $t->integer('SoCuon')->nullable(); $t->integer('ChieuDai_1cuon'); $t->integer('SoDau')->nullable(); $t->integer('SoCuoi')->nullable(); $t->unsignedInteger('ThongTinNhapKho_ID'); $t->string('Ngay')->nullable(); $t->string('DateInsert')->nullable();

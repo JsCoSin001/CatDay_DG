@@ -18,6 +18,21 @@ trait CreatesB4Schema
         Schema::create('roles',function(Blueprint $t){$t->increments('role_id');$t->string('role_name')->unique();});
         Schema::create('user_roles',function(Blueprint $t){$t->integer('user_id');$t->integer('role_id');$t->primary(['user_id','role_id']);});
         DB::unprepared("CREATE TABLE B3ThaoTac(ThuTu INTEGER PRIMARY KEY AUTOINCREMENT, MaThaoTac TEXT NOT NULL UNIQUE,Loai TEXT NOT NULL CHECK(Loai IN('TAKE','CUT')),LichSu_ID INTEGER NOT NULL,KeHoach_ID INTEGER NOT NULL,KeHoachHang_ID INTEGER NOT NULL,TonCuonLe_ID INTEGER,TTCuonDay_ID INTEGER NOT NULL,QuyCachCuonChan_ID INTEGER,RawQr TEXT NOT NULL,NguoiGuiGoc_ID INTEGER NOT NULL,NguoiGuiGoc TEXT NOT NULL,TrangThai TEXT NOT NULL CHECK(TrangThai IN('ACTIVE','HUY')),TruocJson TEXT NOT NULL,SauJson TEXT NOT NULL,UNIQUE(Loai,LichSu_ID))");
+        // Bảng phiên bản B3 và hai trigger cập nhật lịch sử, chép nguyên văn Migration_B2B3_ExecutionEdit_20261026.sql (B4 dùng làm revision).
+        DB::unprepared("CREATE TABLE IF NOT EXISTS B3PhienBanDuLieu(Khoa TEXT PRIMARY KEY,GiaTri INTEGER NOT NULL CHECK(GiaTri>=0));
+INSERT OR IGNORE INTO B3PhienBanDuLieu VALUES('FACTORY',0);
+CREATE TRIGGER IF NOT EXISTS TR_EE_LichSuLayCuon_UPDATE AFTER UPDATE ON LichSuLayCuon
+BEGIN
+ UPDATE B3PhienBanDuLieu SET GiaTri=GiaTri+1 WHERE Khoa='FACTORY';
+ INSERT INTO B3PhienBanDuLieu(Khoa,GiaTri) VALUES('SOURCE:' || OLD.TTCuonDay_ID,1) ON CONFLICT(Khoa) DO UPDATE SET GiaTri=GiaTri+1;
+ INSERT INTO B3PhienBanDuLieu(Khoa,GiaTri) VALUES('SOURCE:' || NEW.TTCuonDay_ID,1) ON CONFLICT(Khoa) DO UPDATE SET GiaTri=GiaTri+1;
+END;
+CREATE TRIGGER IF NOT EXISTS TR_EE_LichSuCat_UPDATE AFTER UPDATE ON LichSuCat
+BEGIN
+ UPDATE B3PhienBanDuLieu SET GiaTri=GiaTri+1 WHERE Khoa='FACTORY';
+ INSERT INTO B3PhienBanDuLieu(Khoa,GiaTri) VALUES('REEL:' || OLD.TonCuonLe_ID,1) ON CONFLICT(Khoa) DO UPDATE SET GiaTri=GiaTri+1;
+ INSERT INTO B3PhienBanDuLieu(Khoa,GiaTri) VALUES('REEL:' || NEW.TonCuonLe_ID,1) ON CONFLICT(Khoa) DO UPDATE SET GiaTri=GiaTri+1;
+END;");
         if($migrate)$this->applyB4Schema();
         B4Fixture::insert($db);
     }

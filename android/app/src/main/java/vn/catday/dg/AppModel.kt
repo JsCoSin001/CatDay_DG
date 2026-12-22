@@ -305,7 +305,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     }
 
     private fun parsePlan(j:JSONObject)=PlanSummary(j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getInt("executed_count"),j.getInt("exported_count"),j.getInt("pending_count"))
-    private fun parseItem(j:JSONObject)=ExportItem(j.getString("kind"),j.getLong("history_id"),j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getString("product_code"),j.s("product_name"),j.getLong("length_m"),if(j.isNull("start_marker"))null else j.getLong("start_marker"),if(j.isNull("end_marker"))null else j.getLong("end_marker"),j.s("source_code"),j.s("performed_by"),j.s("performed_at"),j.getBoolean("exported"),j.s("exported_by"),j.s("exported_at"))
+    private fun parseItem(j:JSONObject)=ExportItem(j.getString("kind"),j.getLong("history_id"),j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getString("product_code"),j.s("product_name"),j.getLong("length_m"),if(j.isNull("start_marker"))null else j.getLong("start_marker"),if(j.isNull("end_marker"))null else j.getLong("end_marker"),j.s("source_code"),j.s("performed_by"),j.s("performed_at"),j.getBoolean("exported"),j.s("exported_by"),j.s("exported_at"),j.getLong("revision"),j.getLong("planned_length_m"),j.getBoolean("length_mismatch"))
     private fun buildCutLabels(j:JSONObject):List<LabelPayload>{
         val e=j.o("export_segment")
         val seg=ExportSegmentLabel(e.getLong("history_id"),e.getString("product_code"),e.s("product_name"),e.getLong("length_m"),e.getLong("start_marker"),e.getLong("end_marker"),e.getLong("source_id"),e.s("source_code"),e.getString("plan_code"),e.s("customer"),e.s("performed_by"),e.s("performed_at"))
@@ -328,9 +328,8 @@ class AppModel(app: Application): AndroidViewModel(app) {
             catch(e:Exception){b4=b4.clearCandidate();throw e}
         }
     }
-    fun updateB4Note(value:String){if(screen=="B4-02" && !busy && b4.phase==B4Phase.REVIEW)b4=b4.copy(note=value)}
     fun cancelB4Review(){if(busy||pending!=null||journalFault||b4.phase!=B4Phase.REVIEW)return;b4=b4.cancelReview();b4Generation++;clearMessage();show("B4-01")}
-    private fun b4Identity(b:JSONObject)=obj("plan_id" to b.getLong("plan_id"),"kind" to b.getString("kind"),"history_id" to b.getLong("history_id"),"raw_qr" to b.getString("raw_qr"),"snapshot" to b.getString("snapshot"))
+    private fun b4Identity(b:JSONObject)=obj("plan_id" to b.getLong("plan_id"),"kind" to b.getString("kind"),"history_id" to b.getLong("history_id"),"raw_qr" to b.getString("raw_qr"),"snapshot" to b.getString("snapshot"),"revision" to b.optLong("revision",0))
     private suspend fun finishB4(item:ExportItem,recovered:Boolean){
         clearPending()
         val old=b4.plan?.takeIf{it.id==item.planId}?:PlanSummary(item.planId,item.planCode,item.customer,0,0,0)
@@ -344,7 +343,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         if(!b4ConfirmAllowed)return
         run {
             val item=b4.item?:return@run
-            val b=obj("plan_id" to item.planId,"kind" to item.kind,"history_id" to item.historyId,"raw_qr" to b4.rawQr,"snapshot" to b4.snapshot,"note" to b4.note)
+            val b=obj("plan_id" to item.planId,"kind" to item.kind,"history_id" to item.historyId,"raw_qr" to b4.rawQr,"snapshot" to b4.snapshot,"revision" to item.revision,"length_diff_acknowledged" to false)
             b4=b4.copy(phase=B4Phase.SAVING);b4Generation++
             remember("EXPORT",JSONObject(b.toString()).put("display_plan",item.planCode).put("display_length",item.lengthM))
             try{
@@ -352,7 +351,8 @@ class AppModel(app: Application): AndroidViewModel(app) {
                 finishB4(saved,false)
             }catch(e:Exception){
                 if(e is kotlinx.coroutines.CancellationException)throw e
-                if(pending!=null && e is ApiError && B4RecoveryRules.definitiveRejection(e.writeOutcome)) {clearPending();b4=b4.clearCandidate();b4Generation++;show("B4-01");notice(e.message.orEmpty())}
+                if(pending!=null && e is ApiError && B4RecoveryRules.definitiveRejection(e.writeOutcome)) {clearPending();b4=b4.clearCandidate();b4Generation++;show("B4-01");notice(e.message.orEmpty())
+                    try{refreshB4(item.planId)}catch(r:Exception){if(r is kotlinx.coroutines.CancellationException)throw r}}
                 else if(pending!=null){b4=b4.copy(phase=B4Phase.RECOVERY);show("11");notice("Chưa xác định kết quả xuất kho. Kiểm tra trạng thái trước khi tiếp tục.")}
                 else throw e
             }

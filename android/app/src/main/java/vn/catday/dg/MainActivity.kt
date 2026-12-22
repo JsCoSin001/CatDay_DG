@@ -55,7 +55,7 @@ class MainActivity: ComponentActivity() {
             if(b4LastGeneration!=model.b4Generation){b4Scanner.invalidate();b4LastGeneration=model.b4Generation}
             val enter=event.keyCode==KeyEvent.KEYCODE_ENTER || event.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER
             val c=event.unicodeChar
-            // When reviewing, consume hardware text and ENTER. Note uses the soft IME.
+            // When reviewing, consume hardware text and ENTER.
             // Scanner SDK/IME-injected text still requires validation on the actual POS.
             val search=model.screen=="B4-01" && model.b4SearchFocused && !model.busy
             if(enter || c>=32 && c!=127 || event.isPrintingKey){
@@ -210,11 +210,8 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
             Column(Modifier.fillMaxWidth().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Chiều dài xuất");Text("${fmt(i.lengthM)} m",fontSize=36.sp,fontWeight=FontWeight.Bold,color=Blue)}
             if(i.startMarker!=null&&i.endMarker!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Column(Modifier.weight(1f).background(Bg).padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Số đầu");Heading(i.startMarker.toString())};Column(Modifier.weight(1f).background(Bg).padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Số cuối");Heading(i.endMarker.toString())}}
         }
-        Collapsible(if(s.note.isNotBlank())"Chi tiết · Có ghi chú" else "Chi tiết"){
+        Collapsible("Chi tiết"){
             DataLine("Nguồn dây",i.sourceCode);DataLine("Người thực hiện",i.performedBy);Small(i.performedAt)
-            HorizontalDivider();Small("Ghi chú xuất (nếu có)")
-            OutlinedTextField(s.note,m::updateB4Note,modifier=Modifier.fillMaxWidth(),enabled=!m.busy,minLines=2,maxLines=4,placeholder={Text("Nhập ghi chú...")})
-            val n=s.note.codePointCount(0,s.note.length);Text("$n/500 ký tự",fontSize=12.sp,color=if(n>500)Red else Muted)
         }
         Small("Tạm khóa quét kiện tiếp theo.")
     }

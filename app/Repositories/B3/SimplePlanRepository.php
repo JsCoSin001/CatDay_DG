@@ -2,6 +2,7 @@
 namespace App\Repositories\B3;
 
 use App\Services\B3\SimplePlanRules as Rules;
+use App\Services\TonKho\TonKhoCoDau;
 use PDO;
 
 /** B2-compatible create-only persistence. All writes use the caller's SQLite connection/transaction. */
@@ -68,26 +69,15 @@ final class SimplePlanRepository
     }
     public function inventory(int $product):array
     {
-        // B2 LayKhoBatch perLengthSql: count converted physical reels once; isolate malformed sources.
-        // Also count conversion histories as B3 does. Exclude inconsistent sources rather than offer stock B3 cannot execute.
-        $sources=$this->rows(<<<'SQL'
-SELECT cd.id,cd.ChieuDai_1cuon AS length,cd.SoCuon AS imported,
- COALESCE((SELECT SUM(l.SoLuong) FROM LichSuLayCuon l WHERE l.TTCuonDay_ID=cd.id),0) AS taken,
- (SELECT COUNT(*) FROM TonCuonLe t WHERE t.TTCuonDay_ID=cd.id AND EXISTS(SELECT 1 FROM LichSuCat l WHERE l.TonCuonLe_ID=t.id AND l.LoaiNguon='CUON_CHAN')) AS converted,
- (SELECT COUNT(*) FROM LichSuCat l JOIN TonCuonLe t ON t.id=l.TonCuonLe_ID WHERE t.TTCuonDay_ID=cd.id AND l.LoaiNguon='CUON_CHAN') AS converted_history
-FROM TTCuonDay cd JOIN TTNhapKhoTP nk ON nk.id=cd.ThongTinNhapKho_ID JOIN TTThanhPham tp ON tp.id=nk.TTThanhPham_ID
-WHERE tp.DanhSachSP_ID=? AND tp.NhapKho=1 AND tp.Temp=0 AND cd.SoDau IS NULL AND cd.SoCuoi IS NULL AND cd.ChieuDai_1cuon>0 AND cd.SoCuon>0
-ORDER BY cd.ChieuDai_1cuon,cd.id
-SQL,[$product]);
-        $full=[];$sourceData=[];
-        foreach($sources as $s){
-            $l=(int)$s['length'];if($l>Rules::MAX)continue;
-            $full[$l]??=['length'=>$l,'actual'=>0,'reserved'=>0];
-            $sourceData[$l][]=$s;
-            $import=(int)$s['imported'];$taken=(int)$s['taken'];$converted=(int)$s['converted'];
-            if($taken<0 || $converted<0 || $taken+$converted>$import || $converted!==(int)$s['converted_history'])continue;
-            $full[$l]['actual']+=$import-$taken-$converted;
-        }
+        // Tồn chẵn có dấu giống C# TonKhoCoDau: cộng mọi nhóm Lot cùng quy cách, kể cả phiếu kiểm kê âm.
+        // Nhóm mâu thuẫn chuyển lẻ không công bố số tồn: pool có mâu thuẫn thì khả dụng 0.
+        $nhom=TonKhoCoDau::docNhomTonChan($this->db,$product);
+        $nhomTheoChieuDai=[];
+        foreach($nhom as $g)if($g['ChieuDai']>0&&$g['ChieuDai']<=Rules::MAX)$nhomTheoChieuDai[$g['ChieuDai']][]=$g;
+        $pool=TonKhoCoDau::tinhPoolTheoQuyCach(array_merge([],...array_values($nhomTheoChieuDai)));
+        $full=[];
+        foreach($nhomTheoChieuDai as $l=>$_){$p=$pool[$product.'|'.$l];$full[$l]=['length'=>$l,'actual'=>$p['ThucTe'],'reserved'=>0,'has_conflict'=>$p['CoMauThuan'],'warnings'=>$p['CanhBao']];}
+        ksort($full);
         $reserved=$this->rows(<<<'SQL'
 SELECT q.ChieuDai1Cuon AS length,
  MAX(0,q.SoLuongCuonCanLay-COALESCE((SELECT SUM(l.SoLuong) FROM LichSuLayCuon l WHERE l.QuyCachCuonChan_ID=q.id),0)) AS whole,
@@ -96,7 +86,11 @@ FROM KeHoachHangQuyCachCuonChan q JOIN KeHoachHang h ON h.id=q.KeHoachHang_ID JO
 WHERE k.TrangThai='ACTIVE' AND h.DanhSachMaSP_ID=?
 SQL,[$product]);
         foreach($reserved as $r){$l=(int)$r['length'];if(isset($full[$l]))$full[$l]['reserved']+=(int)$r['whole']+(int)$r['groups'];}
-        foreach($full as $l=>&$r){$r['available']=max(0,$r['actual']-$r['reserved']);$r['snapshot']=$this->fingerprint([$product,$r,$sourceData[$l]]);}unset($r);
+        foreach($full as $l=>&$r){
+            $k=TonKhoCoDau::tinhKhaDung($r['actual'],$r['reserved'],$r['has_conflict']);
+            $r['available']=$k['KhaDung'];$r['shortage']=$k['Thieu'];
+            $r['snapshot']=$this->fingerprint([$product,$r,$nhomTheoChieuDai[$l]]);
+        }unset($r);
         // B3 QrResolver requires a valid original receipt lineage, not just an ACTIVE TonCuonLe.
         $partials=$this->rows(<<<'SQL'
 SELECT t.id,t.MaCuon AS lot,t.SoDau AS start,t.SoCuoi AS end,t.TTThanhPham_ID,t.TTCuonDay_ID,

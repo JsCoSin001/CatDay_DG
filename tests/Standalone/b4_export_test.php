@@ -17,14 +17,14 @@ use Illuminate\Support\Facades\DB;
 use Tests\Support\B4Fixture as F;
 function config($k,$default=null){return $k==='app.key'?'test-only-hmac-key':$default;}
 $root=dirname(__DIR__,2);
-foreach(['app/Support/B3/B3Exception.php','app/Support/B3/B3Transaction.php','app/Repositories/B4/ExportRepository.php','app/Services/B4/ExportAccess.php','app/Services/B4/ExportQrCodec.php','app/Services/B4/ExportRejected.php','app/Services/B4/ExportService.php','app/Services/B3/ExportLabelDataService.php','app/Repositories/B3/InventoryRepository.php','app/Services/B3/QrResolver.php','tests/Support/B4Fixture.php','tests/Standalone/TestSqlite.php'] as $f)require $root.'/'.$f;
+foreach(['app/Support/B3/B3Exception.php','app/Support/B3/B3Transaction.php','app/Repositories/B4/ExportRepository.php','app/Services/B4/ExportAccess.php','app/Services/B4/ExportQrCodec.php','app/Services/B4/ExportRejected.php','app/Services/B4/ExportService.php','app/Services/B3/ExportLabelDataService.php','app/Services/TonKho/TonKhoCoDau.php','app/Repositories/B3/InventoryRepository.php','app/Services/B3/QrResolver.php','tests/Support/B4Fixture.php','tests/Standalone/TestSqlite.php'] as $f)require $root.'/'.$f;
 $source=$argv[1]??throw new RuntimeException('Provide offline DB sample path');
 $hash=hash_file('sha256',$source);$tmp=tempnam(sys_get_temp_dir(),'b4test_');if(!copy($source,$tmp))throw new RuntimeException('copy failed');
 $db=in_array('sqlite',PDO::getAvailableDrivers(),true)?new PDO('sqlite:'.$tmp):new TestSqlite($tmp);DB::$pdo=$db;
 function rows($sql,$p=[]){$q=DB::$pdo->prepare($sql);$q->execute($p);return $q->fetchAll(PDO::FETCH_ASSOC);}
 function eq($a,$b,$n){if($a!==$b)throw new RuntimeException('FAIL '.$n.' '.json_encode([$a,$b]));echo "PASS $n\n";}
 function reject($fn,$code,$n){try{$fn();}catch(B3Exception $e){eq($e->errorCode,$code,$n);return;}throw new RuntimeException('FAIL '.$n.' unexpectedly accepted');}
-function identity($qr,$r,$note=null){return ['plan_id'=>F::ID,'raw_qr'=>$qr,'kind'=>$r['item']['kind'],'history_id'=>$r['item']['history_id'],'snapshot'=>$r['snapshot'],'note'=>$note];}
+function identity($qr,$r,$note=null){return ['plan_id'=>F::ID,'raw_qr'=>$qr,'kind'=>$r['item']['kind'],'history_id'=>$r['item']['history_id'],'snapshot'=>$r['snapshot'],'revision'=>$r['item']['revision'],'note'=>$note];}
 function sourceRows(){return array_map(fn($t)=>rows('SELECT * FROM '.$t.' ORDER BY 1'),['TTCuonDay','TonCuonLe','KeHoach','KeHoachHang','KeHoachCatNhom','KeHoachCatChiTiet','B3ThaoTac','B3QrSuDung']);}
 try{
     $db->exec('PRAGMA foreign_keys=ON');
@@ -47,22 +47,24 @@ try{
     eq($last['item']['length_m'],200,'HET source exportable');
     eq(sourceRows(),$old,'scan no source writes');eq(rows('SELECT * FROM LichSuCat WHERE id=?',[F::ID]),$h1,'scan no cut write');eq(rows('SELECT * FROM LichSuLayCuon WHERE id=?',[F::ID]),$h2,'scan no take write');
     reject(fn()=>$svc->resolve(F::OTHER,F::PART_QR,F::ID),'EXPORT_WRONG_PLAN','wrong plan');reject(fn()=>$svc->resolve(F::ID,F::WHOLE_QR.'-different',F::ID),'EXPORT_NOT_FOUND','different suffix no fallback');reject(fn()=>$svc->resolve(F::ID,str_replace(';200;',';190;',F::PART_QR),F::ID),'EXPORT_STALE','QR length mismatch');
-    $in=identity(F::PART_QR,$cut,'  Giao đợt 1  ');
+    $in=identity(F::PART_QR,$cut);
     reject(fn()=>$svc->confirm($in+[],900003),'EXPORT_FORBIDDEN','confirm role denied');
-    reject(fn()=>$svc->confirm(array_replace($in,['note'=>str_repeat('đ',501)]),F::ID),'EXPORT_NOTE_INVALID','note 501 rejected');
-    eq(ExportService::normalizeNote(str_repeat('đ',500)),str_repeat('đ',500),'500 Unicode');eq(ExportService::normalizeNote(" \n\t　"),null,'blank note null');
+    reject(fn()=>$svc->confirm(array_replace($in,['note'=>'Giao đợt 1']),F::ID),'EXPORT_NOTE_NOT_ALLOWED','note with text rejected');
+    ExportService::rejectNote(" \n\t　");ExportService::rejectNote(null);eq(true,true,'blank note ignored');
     $db->exec("UPDATE KeHoach SET NguoiNhan='Changed' WHERE id=900001");reject(fn()=>$svc->confirm($in,F::ID),'EXPORT_STALE','snapshot changes customer');$db->exec("UPDATE KeHoach SET NguoiNhan='QA Customer' WHERE id=900001");
     // Remaining length can legitimately change without invalidating the previously cut segment.
     $db->exec('UPDATE TonCuonLe SET SoCuoi=250 WHERE id=900001');eq((new ExportLabelDataService())->forSavedCut(F::ID)['remaining_reel']['length_m'],250,'recovery uses current remaining');$db->exec('UPDATE TonCuonLe SET SoCuoi=300 WHERE id=900001');
     eq($svc->recoveryStatus($in,F::ID)['state'],'NOT_EXPORTED','pending not exported');
+    // Sửa cuộn lẻ có thể làm tăng phiên bản REEL (trigger B3PhienBanDuLieu): quét lại trước khi xác nhận.
+    $cut=$svc->resolve(F::ID,F::PART_QR,F::ID);$in=identity(F::PART_QR,$cut);
     $old=sourceRows();
     $scopedTotal=fn()=> (int)rows('SELECT abs(t.SoCuoi-t.SoDau)+CASE WHEN l.FlgXuatKho=0 THEN l.ChieuDaiCat ELSE 0 END AS total FROM LichSuCat l JOIN TonCuonLe t ON t.id=l.TonCuonLe_ID WHERE l.id=900001')[0]['total'];
     eq($scopedTotal(),500,'B5 independent scoped oracle before export');
     $result=$svc->confirm($in,F::ID)['item'];eq([$result['exported'],$result['exported_by']],[true,'b4_qa_wh1'],'confirm cut');
     eq($scopedTotal(),300,'B5 independent scoped oracle after export');
-    $after=rows('SELECT * FROM LichSuCat WHERE id=?',[F::ID])[0];eq($after['GhiChuXuatKho'],'Giao đợt 1','note trimmed');eq($after['GhiChu'],$h1[0]['GhiChu'],'old GhiChu unchanged');
+    $after=rows('SELECT * FROM LichSuCat WHERE id=?',[F::ID])[0];eq($after['GhiChuXuatKho'],null,'note always NULL');eq($after['GhiChu'],$h1[0]['GhiChu'],'old GhiChu unchanged');
     foreach(['FlgXuatKho','NguoiXacNhanXuat','ThoiGianXuatKho','GhiChuXuatKho'] as $k){unset($after[$k],$h1[0][$k]);}eq($after,$h1[0],'cut changes only four fields');
-    reject(fn()=>$svc->confirm(array_replace($in,['note'=>'second']),900002),'EXPORT_ALREADY_DONE','repeat denied');eq(rows('SELECT GhiChuXuatKho FROM LichSuCat WHERE id=900001')[0]['GhiChuXuatKho'],'Giao đợt 1','repeat note unchanged');
+    reject(fn()=>$svc->confirm($in,900002),'EXPORT_ALREADY_DONE','repeat denied');eq(rows('SELECT GhiChuXuatKho FROM LichSuCat WHERE id=900001')[0]['GhiChuXuatKho'],null,'repeat note unchanged');
     $recovered=$svc->recoveryStatus($in,900002);eq([$recovered['state'],$recovered['item']['exported_by']],['EXPORTED','b4_qa_wh1'],'recover actual actor not requester');
     eq($svc->confirm(identity(F::WHOLE_QR,$whole,' '),900002)['item']['exported_by'],'b4_qa_wh2','whole confirms independently');eq(rows('SELECT GhiChuXuatKho FROM LichSuLayCuon WHERE id=900001')[0]['GhiChuXuatKho'],null,'whole blank note');
     $db->exec("CREATE TRIGGER b4_test_fail BEFORE UPDATE OF FlgXuatKho ON LichSuCat WHEN NEW.id=900002 BEGIN SELECT RAISE(ABORT,'TEST_FAIL'); END");

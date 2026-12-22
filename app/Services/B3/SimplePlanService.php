@@ -43,6 +43,7 @@ final class SimplePlanService
                 if(!$whole&&!$parsed)continue;
                 $this->assertSnapshot($stock['full'][$l]??null,$r['snapshot']??null);
                 $a=&$agg[$pid]['full'][$l];$a??=['whole'=>0,'groups'=>[]];$a['whole']+=$whole;array_push($a['groups'],...$parsed);
+                if($a['whole']+count($a['groups'])>$stock['full'][$l]['available']&&$stock['full'][$l]['has_conflict'])Rules::fail("Dòng $n: quy cách $l m đang mâu thuẫn chuyển lẻ, không công bố số tồn. ".implode(' ',$stock['full'][$l]['warnings']),'STOCK_INSUFFICIENT',409);
                 if($a['whole']+count($a['groups'])>$stock['full'][$l]['available']||$a['whole']>Rules::MAX)Rules::fail("Dòng $n: số cuộn khả dụng quy cách $l m không đủ.",'STOCK_INSUFFICIENT',409);
                 $totals[$n]+=$whole*$l+array_sum(array_map('array_sum',$parsed));unset($a);
             }

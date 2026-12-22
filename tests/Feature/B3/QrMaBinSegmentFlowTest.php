@@ -23,6 +23,9 @@ class QrMaBinSegmentFlowTest extends TestCase
         DB::purge('sqlite');
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         $this->createFactoryFlowSchema();
+        // Bảng nhật ký thao tác và phiên bản dữ liệu B3 (giống Migration_B2B3_ExecutionEdit_20261026.sql); thiếu thì quét/lấy/cắt trả 500.
+        DB::unprepared("CREATE TABLE B3PhienBanDuLieu(Khoa TEXT PRIMARY KEY,GiaTri INTEGER NOT NULL CHECK(GiaTri>=0)); INSERT INTO B3PhienBanDuLieu VALUES('FACTORY',0);");
+        DB::unprepared("CREATE TABLE B3ThaoTac( ThuTu INTEGER PRIMARY KEY AUTOINCREMENT, MaThaoTac TEXT NOT NULL UNIQUE, Loai TEXT NOT NULL CHECK(Loai IN('TAKE','CUT')), LichSu_ID INTEGER NOT NULL, KeHoach_ID INTEGER NOT NULL,KeHoachHang_ID INTEGER NOT NULL, TonCuonLe_ID INTEGER,TTCuonDay_ID INTEGER NOT NULL,QuyCachCuonChan_ID INTEGER, RawQr TEXT NOT NULL,NguoiGuiGoc_ID INTEGER NOT NULL,NguoiGuiGoc TEXT NOT NULL, TrangThai TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(TrangThai IN('ACTIVE','HUY')), TruocJson TEXT NOT NULL,SauJson TEXT NOT NULL, ThoiGianGhiNhan TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')), UNIQUE(Loai,LichSu_ID));");
         DB::table('users')->insert(['user_id' => 58, 'username' => 'catday1', 'password_hash' => 'x', 'is_active' => 1]);
         DB::table('DanhSachMaSP')->insert([
             ['id' => 6784, 'Ten' => 'Dây điện A', 'Ma' => 'A'],
@@ -38,10 +41,10 @@ class QrMaBinSegmentFlowTest extends TestCase
         $this->actingAs(User::query()->findOrFail(58));
     }
 
-    private function addStock(int $id, string $bin, string $date, int $product = 6784, int $length = 200, int $quantity = 1, int $imported = 1, int $temp = 0): void
+    private function addStock(int $id, string $bin, string $date, int $product = 6784, int $length = 200, int $quantity = 1, int $imported = 1, int $temp = 0, string $loai = 'SAN_XUAT'): void
     {
         DB::table('TTThanhPham')->insert(['id' => $id, 'DanhSachSP_ID' => $product, 'MaBin' => $bin, 'NhapKho' => $imported, 'Temp' => $temp]);
-        DB::table('TTNhapKhoTP')->insert(['id' => 100 + $id, 'TTThanhPham_ID' => $id, 'NgayNhapKho' => $date]);
+        DB::table('TTNhapKhoTP')->insert(['id' => 100 + $id, 'TTThanhPham_ID' => $id, 'NgayNhapKho' => $date, 'LoaiNhapKho' => $loai]);
         DB::table('TTCuonDay')->insert(['id' => 300 + $id, 'ThongTinNhapKho_ID' => 100 + $id, 'ChieuDai_1cuon' => $length, 'SoCuon' => $quantity]);
     }
 
@@ -171,7 +174,8 @@ class QrMaBinSegmentFlowTest extends TestCase
         $this->assertDatabaseHas('LichSuLayCuon', ['TTCuonDay_ID' => 302]);
         $this->assertDatabaseMissing('LichSuLayCuon', ['TTCuonDay_ID' => 305]);
         DB::table('TTCuonDay')->whereIn('id', [301, 302])->update(['SoCuon' => 0]);
-        $this->scan(self::QR.';new')->assertStatus(422)->assertJsonPath('error_code', 'NO_AVAILABLE_ACTION');
+        // Spec mục 6: tồn nhóm của tem ≤ 0 lúc quét báo INSUFFICIENT_FULL_STOCK (trước đây NO_AVAILABLE_ACTION).
+        $this->scan(self::QR.';new')->assertStatus(409)->assertJsonPath('error_code', 'INSUFFICIENT_FULL_STOCK');
     }
 
     public function test_fifo_ties_use_source_id_and_exhausted_matching_sources_cannot_use_other_bins(): void
@@ -224,5 +228,114 @@ class QrMaBinSegmentFlowTest extends TestCase
         $this->cut()->assertStatus(409)->assertJsonPath('error_code', 'QR_SOURCE_NOT_USABLE');
         $this->assertSame(0, DB::table('LichSuCat')->count());
         $this->assertSame(0, DB::table('TonCuonLe')->count());
+    }
+    // Tồn cuộn chẵn có dấu theo nhóm sản phẩm + Lot + quy cách (TonKhoCoDau).
+    private function layTruoc(int $cuonDay, int $soLuong): void
+    {
+        if (!DB::table('KeHoach')->where('id', 2)->exists()) {
+            DB::table('KeHoach')->insert(['id' => 2, 'Users_id' => 58, 'MaKeHoach' => 'KH-CU', 'NgayKeHoach' => '2026-10-01', 'TrangThai' => 'DONE']);
+            DB::table('KeHoachHang')->insert(['id' => 41, 'KeHoach_ID' => 2, 'DanhSachMaSP_ID' => 6784]);
+        }
+        DB::table('LichSuLayCuon')->insert(['KeHoachHang_ID' => 41, 'TTCuonDay_ID' => $cuonDay, 'SoLuong' => $soLuong, 'NguoiThucHien' => 'catday1']);
+    }
+
+    private function phieuKiemKe(int $cuonDay, int $soCuon): void
+    {
+        DB::table('TTCuonDay')->where('id', $cuonDay)->update(['SoCuon' => $soCuon]);
+        DB::table('TTNhapKhoTP')->where('id', $cuonDay - 200)->update(['LoaiNhapKho' => 'KIEM_KE']);
+    }
+
+    private function khongGhiLayNguyen(): void
+    {
+        $this->assertSame(0, DB::table('LichSuLayCuon')->where('KeHoachHang_ID', 40)->count());
+        $this->assertSame(0, DB::table('B3QrSuDung')->count());
+        $this->assertSame(0, DB::table('B3ThaoTac')->count());
+    }
+
+    public function test_lay_nguyen_ghi_vao_nguon_con_duong_khi_co_phieu_am(): void
+    {
+        DB::table('TTCuonDay')->where('id', 301)->update(['SoCuon' => 3]);
+        $this->layTruoc(301, 2);
+        $this->phieuKiemKe(302, -1);
+        $this->take()->assertStatus(409)->assertJsonPath('error_code', 'INSUFFICIENT_FULL_STOCK');
+        $this->khongGhiLayNguyen();
+    }
+
+    public function test_lay_nguyen_chon_nguon_fifo_duong(): void
+    {
+        DB::table('TTCuonDay')->where('id', 302)->update(['SoCuon' => 10]);
+        $this->layTruoc(302, 6);
+        $this->phieuKiemKe(301, -3);
+        DB::table('KeHoachHangQuyCachCuonChan')->where('id', 80)->update(['SoLuongCuonCanLay' => 1]);
+        $this->take()->assertOk();
+        $this->assertSame([302], DB::table('LichSuLayCuon')->where('KeHoachHang_ID', 40)->pluck('TTCuonDay_ID')->map(fn($v) => (int) $v)->all());
+        DB::table('KeHoachHangQuyCachCuonChan')->where('id', 80)->update(['SoLuongCuonCanLay' => 2]);
+        $this->take(self::QR.';lan-2')->assertStatus(409)->assertJsonPath('error_code', 'INSUFFICIENT_FULL_STOCK');
+        $this->assertSame(1, DB::table('LichSuLayCuon')->where('KeHoachHang_ID', 40)->count());
+    }
+
+    public function test_mau_thuan_lot_khac_chan_lay_nguyen(): void
+    {
+        $this->addStock(6, 'E7-555555/4-01-00', '2026-10-01', quantity: 2);
+        DB::table('TonCuonLe')->insert(['id' => 90, 'MaCuon' => 'LE-MT', 'TTThanhPham_ID' => 6, 'TTCuonDay_ID' => 306, 'SoDau' => 0, 'SoCuoi' => 200]);
+        $res = $this->take()->assertStatus(409)->assertJsonPath('error_code', 'TON_MAU_THUAN');
+        $this->assertStringContainsString('Lot 555555 quy cách 200 m', $res->json('message'));
+        $this->khongGhiLayNguyen();
+    }
+
+    public function test_dat_truoc_vuot_thuc_te_tra_stale(): void
+    {
+        DB::table('KeHoach')->insert(['id' => 3, 'Users_id' => 58, 'MaKeHoach' => 'KH-KHAC', 'NgayKeHoach' => '2026-10-21', 'TrangThai' => 'ACTIVE']);
+        DB::table('KeHoachHang')->insert(['id' => 42, 'KeHoach_ID' => 3, 'DanhSachMaSP_ID' => 6784]);
+        DB::table('KeHoachHangQuyCachCuonChan')->insert(['id' => 82, 'KeHoachHang_ID' => 42, 'ChieuDai1Cuon' => 200, 'SoLuongCuonCanLay' => 11]);
+        $this->take()->assertStatus(409)->assertJsonPath('error_code', 'STALE_DATA');
+        $this->khongGhiLayNguyen();
+    }
+
+    public function test_nhom_am_bao_thieu_cuon(): void
+    {
+        $this->layTruoc(301, 3);
+        $this->take()->assertStatus(409)->assertJsonPath('error_code', 'INSUFFICIENT_FULL_STOCK');
+        $this->khongGhiLayNguyen();
+    }
+    public function test_tim_theo_lot_khong_theo_doan_giua(): void
+    {
+        DB::table('TTCuonDay')->whereIn('id', [301, 302])->delete();
+        DB::table('TTNhapKhoTP')->whereIn('id', [101, 102])->delete();
+        DB::table('TTThanhPham')->whereIn('id', [1, 2])->delete();
+        $this->addStock(7, 'E7-1/9-264772/4-01-00', '2026-10-01');
+        $this->scan('cuontp;264772;200;TEM')->assertNotFound()->assertJsonPath('error_code', 'QR_SOURCE_NOT_FOUND');
+        $this->take('cuontp;264772;200;TEM')->assertNotFound()->assertJsonPath('error_code', 'QR_SOURCE_NOT_FOUND');
+    }
+
+    public function test_quet_lot_mau_thuan_bao_ngay_luc_quet(): void
+    {
+        DB::table('TonCuonLe')->insert(['id' => 91, 'MaCuon' => 'LE-MT-264772', 'TTThanhPham_ID' => 1, 'TTCuonDay_ID' => 301, 'SoDau' => 0, 'SoCuoi' => 200]);
+        $res = $this->scan()->assertStatus(409)->assertJsonPath('error_code', 'TON_MAU_THUAN');
+        $this->assertStringContainsString('Lot 264772 quy cách 200 m', $res->json('message'));
+    }
+
+    public function test_ma_cuon_le_trung_lot_ngan_khong_bao_cuon_chan(): void
+    {
+        $this->addStock(8, 'E9-55/1-01-00', '2026-10-01');
+        $this->scan('55')->assertNotFound()->assertJsonPath('error_code', 'QR_SOURCE_NOT_FOUND');
+    }
+    // Spec mục 6: lúc quét kiểm nhóm của tem rồi pool, báo đúng mã thay vì "không còn công việc".
+    public function test_quet_khi_lot_khac_mau_thuan_bao_ton_mau_thuan(): void
+    {
+        $this->addStock(6, 'E7-555555/4-01-00', '2026-10-01', quantity: 2);
+        DB::table('TonCuonLe')->insert(['id' => 90, 'MaCuon' => 'LE-MT', 'TTThanhPham_ID' => 6, 'TTCuonDay_ID' => 306, 'SoDau' => 0, 'SoCuoi' => 200]);
+        $res = $this->scan()->assertStatus(409)->assertJsonPath('error_code', 'TON_MAU_THUAN');
+        $this->assertStringContainsString('Lot 555555 quy cách 200 m', $res->json('message'));
+        $this->prepareCut();
+        $this->scan()->assertStatus(409)->assertJsonPath('error_code', 'TON_MAU_THUAN');
+    }
+
+    public function test_quet_nhom_chi_con_phieu_am_bao_thieu_cuon(): void
+    {
+        $this->layTruoc(301, 1);
+        $this->phieuKiemKe(302, -1);
+        $this->scan()->assertStatus(409)->assertJsonPath('error_code', 'INSUFFICIENT_FULL_STOCK');
+        $this->khongGhiLayNguyen();
     }
 }

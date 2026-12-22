@@ -2,6 +2,9 @@
 namespace Tests\Feature\B3;
 
 use App\Models\User;
+use App\Repositories\B3\SimplePlanRepository;
+use App\Services\B3\SimplePlanService;
+use App\Support\B3\B3Exception;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -98,5 +101,61 @@ class SimplePlanFeatureTest extends TestCase
         $this->actingAs($this->user(2))->getJson('/api/b3/plans')->assertOk()->assertJsonPath('plans.0.ma_ke_hoach','KH1_01');
         $this->getJson('/api/b3/plans/'.$res['id'].'/worklist')->assertOk();
         $this->actingAs($this->user(3))->postJson('/api/b3/simple-plan/details',['token'=>$token])->assertForbidden();
+    }
+    // Tồn cuộn chẵn có dấu (TonKhoCoDau). Gọi thẳng repository/service để không phụ thuộc luồng tải Excel.
+    private function khoB2():SimplePlanRepository{return new SimplePlanRepository(DB::connection()->getPdo());}
+    private function full500():array
+    {
+        foreach($this->khoB2()->inventory(1)['full'] as $r)if($r['length']===500)return $r;
+        $this->fail('Không có dòng tồn 500 m.');
+    }
+    private function luuB2(string $snapshot,int $whole=1):array
+    {
+        $order=['order'=>'KH9','recipient'=>'Khách','rows'=>[['row'=>8,'code'=>'SP1']]];
+        $body=['suffix'=>'01','worker_id'=>2,'acknowledged'=>false,'note'=>'','rows'=>[['row'=>8,'full'=>[['length'=>500,'whole'=>(string)$whole,'groups'=>[],'snapshot'=>$snapshot]],'partial'=>[]]]];
+        return (new SimplePlanService($this->khoB2()))->create($order,$body,1);
+    }
+    private function loiB2(callable $f):B3Exception
+    {
+        try{$f();}catch(B3Exception $e){return $e;}
+        $this->fail('Phải báo lỗi.');
+    }
+    public function test_ton_b2_tinh_phieu_kiem_ke_am():void
+    {
+        DB::table('TTThanhPham')->insert(['id'=>2,'DanhSachSP_ID'=>1,'MaBin'=>'KK-BIN1/1','NhapKho'=>1,'Temp'=>0]);
+        DB::table('TTNhapKhoTP')->insert(['id'=>2,'TTThanhPham_ID'=>2,'LoaiNhapKho'=>'KIEM_KE']);
+        DB::table('TTCuonDay')->insert(['id'=>3,'ThongTinNhapKho_ID'=>2,'ChieuDai_1cuon'=>500,'SoCuon'=>-2]);
+        $r=$this->full500();
+        $this->assertSame(3,$r['actual']);$this->assertSame(3,$r['available']);$this->assertSame(0,$r['shortage']);
+        $this->assertFalse($r['has_conflict']);$this->assertSame([],$r['warnings']);
+    }
+    public function test_ton_b2_mau_thuan_kha_dung_0_va_khong_luu():void
+    {
+        DB::table('TonCuonLe')->insert(['id'=>2,'MaCuon'=>'R-MT','TTThanhPham_ID'=>1,'TTCuonDay_ID'=>1,'SoDau'=>0,'SoCuoi'=>500]);
+        $r=$this->full500();
+        $this->assertTrue($r['has_conflict']);$this->assertSame(0,$r['available']);$this->assertNotEmpty($r['warnings']);
+        $e=$this->loiB2(fn()=>$this->luuB2($r['snapshot']));
+        $this->assertSame('STOCK_INSUFFICIENT',$e->errorCode);$this->assertSame(409,$e->httpStatus);
+        $this->assertStringContainsString('mâu thuẫn chuyển lẻ',$e->getMessage());
+        $this->assertDatabaseCount('KeHoach',0);
+    }
+    public function test_ton_b2_dat_truoc_lon_hon_thuc_te():void
+    {
+        DB::table('KeHoach')->insert(['id'=>50,'MaKeHoach'=>'KHAC','NgayKeHoach'=>'2026-12-01','TrangThai'=>'ACTIVE']);
+        DB::table('KeHoachHang')->insert(['id'=>50,'KeHoach_ID'=>50,'DanhSachMaSP_ID'=>1]);
+        DB::table('KeHoachHangQuyCachCuonChan')->insert(['id'=>50,'KeHoachHang_ID'=>50,'ChieuDai1Cuon'=>500,'SoLuongCuonCanLay'=>6]);
+        $r=$this->full500();
+        $this->assertSame([5,6,0,1],[$r['actual'],$r['reserved'],$r['available'],$r['shortage']]);
+    }
+    public function test_snapshot_b2_doi_khi_nhom_doi():void
+    {
+        $cu=$this->full500()['snapshot'];
+        DB::table('KeHoach')->insert(['id'=>50,'MaKeHoach'=>'KHAC','NgayKeHoach'=>'2026-12-01','TrangThai'=>'DONE']);
+        DB::table('KeHoachHang')->insert(['id'=>50,'KeHoach_ID'=>50,'DanhSachMaSP_ID'=>1]);
+        DB::table('LichSuLayCuon')->insert(['KeHoachHang_ID'=>50,'TTCuonDay_ID'=>1,'SoLuong'=>1,'NguoiThucHien'=>'x']);
+        $this->assertNotSame($cu,$this->full500()['snapshot']);
+        $e=$this->loiB2(fn()=>$this->luuB2($cu));
+        $this->assertSame('STALE_STOCK',$e->errorCode);
+        $this->assertDatabaseCount('KeHoach',1);
     }
 }

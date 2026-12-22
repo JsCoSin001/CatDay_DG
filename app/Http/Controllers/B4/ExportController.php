@@ -15,9 +15,11 @@ final class ExportController extends Controller
     private function validateBody(Request $r,bool $identity,bool $note=false): array
     {
         $a=$r->json()->all();
-        $keys=['plan_id','raw_qr'];if($identity)$keys=array_merge($keys,['kind','history_id','snapshot']);if($note)$keys[]='note';
+        $keys=['plan_id','raw_qr'];if($identity)$keys=array_merge($keys,['kind','history_id','snapshot','revision']);if($note)array_push($keys,'note','length_diff_acknowledged');
         if(array_diff(array_keys($a),$keys)||!is_int($a['plan_id']??null)||$a['plan_id']<=0||!is_string($a['raw_qr']??null)||($identity&&(!in_array($a['kind']??null,['chan','le'],true)||!is_int($a['history_id']??null)||$a['history_id']<=0||!is_string($a['snapshot']??null)||!preg_match('/^[a-f0-9]{64}$/D',$a['snapshot']))))throw B3Exception::make('EXPORT_QR_INVALID','Yêu cầu xác nhận không hợp lệ.',422);
-        if($note)$a['note']=ExportService::normalizeNote($a['note']??null);
+        if($identity&&(!is_int($a['revision']??null)||$a['revision']<0))throw B3Exception::make('EXPORT_QR_INVALID','Yêu cầu xác nhận không hợp lệ.',422);
+        if($note&&!is_bool($a['length_diff_acknowledged']??false))throw B3Exception::make('EXPORT_QR_INVALID','Yêu cầu xác nhận không hợp lệ.',422);
+        if($note)ExportService::rejectNote($a['note']??null);
         return $a;
     }
     public function plans(Request $r): JsonResponse

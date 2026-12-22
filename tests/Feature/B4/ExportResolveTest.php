@@ -14,4 +14,23 @@ final class ExportResolveTest extends B4TestCase
         DB::table('B3ThaoTac')->where('MaThaoTac','qa-cut-900001')->update(['TrangThai'=>'HUY']);
         $this->postJson('/api/b4/scan/resolve',['plan_id'=>F::ID,'raw_qr'=>F::PART_QR])->assertStatus(409);
     }
+    // AD02: chiều dài thực tế khác kế hoạch chỉ là cảnh báo.
+    public function test_doan_cat_lech_ke_hoach_van_quet_duoc():void
+    {
+        DB::table('KeHoachCatChiTiet')->where('id',F::ID)->update(['ChieuDaiCanCat'=>180]);
+        $this->postJson('/api/b4/scan/resolve',['plan_id'=>F::ID,'raw_qr'=>F::PART_QR])->assertOk()
+            ->assertJsonPath('item.planned_length_m',180)->assertJsonPath('item.length_m',200)->assertJsonPath('item.length_mismatch',true);
+    }
+    public function test_lay_nguyen_lech_quy_cach_van_quet_duoc():void
+    {
+        DB::table('KeHoachHangQuyCachCuonChan')->where('id',F::ID)->update(['ChieuDai1Cuon'=>400]);
+        $this->postJson('/api/b4/scan/resolve',['plan_id'=>F::ID,'raw_qr'=>F::WHOLE_QR])->assertOk()
+            ->assertJsonPath('item.planned_length_m',400)->assertJsonPath('item.length_m',500)->assertJsonPath('item.length_mismatch',true);
+    }
+    public function test_tem_lay_nguyen_khop_theo_lot():void
+    {
+        DB::table('TTThanhPham')->where('id',F::ID)->update(['MaBin'=>'B4TEST']);
+        $this->postJson('/api/b4/scan/resolve',['plan_id'=>F::ID,'raw_qr'=>F::WHOLE_QR])->assertOk()
+            ->assertJsonPath('item.kind','chan')->assertJsonPath('item.length_mismatch',false);
+    }
 }

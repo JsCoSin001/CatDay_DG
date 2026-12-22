@@ -97,13 +97,20 @@ class QrResolver
         $matchingLength=array_values(array_filter($matches,fn($row)=>(int)$row['standard_length']===$parsed['chieu_dai_1cuon']));
         if(!$matchingLength) throw B3Exception::make('QR_SOURCE_NOT_FOUND','Không tìm thấy dữ liệu nhập kho phù hợp với mã quét.',404);
         $maBins=array_values(array_unique(array_column($matchingLength,'ma_bin')));
-        $eligible=$this->inventory->eligibleFullSources($productIds[0],$parsed['chieu_dai_1cuon'],$maBins);
+        $lot=(string)$matchingLength[0]['lot'];
+        $nhom=$this->inventory->scannedGroup($productIds[0],$lot,$parsed['chieu_dai_1cuon']);
+        // Khôi phục lần cắt mất phản hồi ($allowFinishedPartial) không bị chặn vì mâu thuẫn phát sinh sau đó; lúc ghi vẫn kiểm lại.
+        if($nhom && $nhom['MauThuan'] && !$allowFinishedPartial){
+            $pool=$this->inventory->fullPoolForProduct($productIds[0],$parsed['chieu_dai_1cuon']);
+            throw B3Exception::make('TON_MAU_THUAN','Tồn cuộn chẵn đang mâu thuẫn, không công bố số tồn. '.implode(' ',$pool['CanhBao']),409);
+        }
+        $eligible=$this->inventory->eligibleFullSources($productIds[0],$parsed['chieu_dai_1cuon'],$lot);
         $full=$eligible[0]??$matchingLength[0];
-        $full['actual']=array_sum(array_column($eligible,'remaining'));
-        $full['stock_revision']=hash('sha256',json_encode(array_map(fn($row)=>[
+        $full['actual']=max(0,(int)($nhom['Ton']??0));
+        $full['stock_revision']=hash('sha256',json_encode([$nhom,array_map(fn($row)=>[
             (int)$row['id'],(int)$row['tt_thanh_pham_id'],(int)$row['ChieuDai_1cuon'],(int)$row['remaining']
-        ],$eligible),JSON_THROW_ON_ERROR));
+        ],$eligible)],JSON_THROW_ON_ERROR));
         if(!$allowExhaustedFull && (int)($full['actual']??0)<=0) throw B3Exception::make('QR_SOURCE_NOT_USABLE','Cuộn này không còn khả dụng để thực hiện.',409);
-        return ['source_type'=>'CUON_CHAN','raw_qr'=>$parsed['raw'],'ma_bin'=>$parsed['ma_bin'],'ma_bins'=>$maBins,'product_id'=>$productIds[0],'tt_thanh_pham_id'=>(int)$full['tt_thanh_pham_id'],'ton_cuon_le_id'=>null,'chieu_dai_1cuon'=>$parsed['chieu_dai_1cuon'],'full'=>$full];
+        return ['source_type'=>'CUON_CHAN','raw_qr'=>$parsed['raw'],'ma_bin'=>$parsed['ma_bin'],'lot'=>$lot,'ma_bins'=>$maBins,'product_id'=>$productIds[0],'tt_thanh_pham_id'=>(int)$full['tt_thanh_pham_id'],'ton_cuon_le_id'=>null,'chieu_dai_1cuon'=>$parsed['chieu_dai_1cuon'],'full'=>$full];
     }
 }

@@ -3,6 +3,7 @@ namespace App\Services\B3;
 
 use App\Repositories\B3\InventoryRepository;
 use App\Repositories\B3\PlanRepository;
+use App\Services\TonKho\TonKhoCoDau;
 use App\Support\B3\B3Exception;
 use Illuminate\Support\Str;
 
@@ -46,10 +47,17 @@ class ScanContextService
                     $std=(int)($item['standard_length']??0);
                     $matchingLength=$std>0 && $std === (int)($source['chieu_dai_1cuon']??0);
                     $scannedEligible=$matchingLength && (int)$source['full']['actual']>0;
+                    $conViec=max(0,$item['whole_required']-$item['whole_done'])>0 || count($groups)>0;
+                    $pool=null;
+                    if($matchingLength && $conViec){
+                        // Spec mục 6: nhóm của tem (QrResolver đã chặn nhóm mâu thuẫn), rồi pool có mâu thuẫn ở Lot khác.
+                        $pool=$this->inventory->fullPoolForProduct($item['product_id'],$std);
+                        if($pool['CoMauThuan']) throw B3Exception::make('TON_MAU_THUAN','Tồn cuộn chẵn đang mâu thuẫn, không công bố số tồn. '.implode(' ',$pool['CanhBao']),409);
+                        if(!$scannedEligible) $takeInventoryError??=B3Exception::make('INSUFFICIENT_FULL_STOCK','Không còn đủ cuộn chẵn để thực hiện.',409);
+                    }
                     if($matchingLength && $scannedEligible && max(0,$item['whole_required']-$item['whole_done'])>0){
-                        $actual=$this->inventory->fullActualForProduct($item['product_id'],$std);
-                        $reserved=$this->inventory->fullReservedForProductLength($item['product_id'],$std);
-                        if($actual >= $reserved && $actual > 0) $actions[]='TAKE_WHOLE_REEL';
+                        $khaDung=TonKhoCoDau::tinhKhaDung($pool['ThucTe'],$this->inventory->fullReservedForProductLength($item['product_id'],$std));
+                        if(!$pool['CoMauThuan'] && $khaDung['Thieu']===0 && $pool['ThucTe']>0) $actions[]='TAKE_WHOLE_REEL';
                     }
                     if($matchingLength && $scannedEligible && count($groups)>0) $actions[]='CUT_FULL_REEL';
                 }elseif(count($groups)>0){

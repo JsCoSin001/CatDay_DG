@@ -4,6 +4,7 @@ namespace App\Repositories\B3;
 
 use Illuminate\Support\Facades\DB;
 use App\Support\B3\B3Exception;
+use App\Services\TonKho\TonKhoCoDau;
 
 class InventoryRepository
 {
@@ -39,10 +40,7 @@ class InventoryRepository
             ->when($length !== null, fn($q) => $q->where('CD.ChieuDai_1cuon', $length))
             ->select('TP.id as tt_thanh_pham_id', 'TP.DanhSachSP_ID as product_id', 'TP.MaBin as ma_bin')
             ->first();
-        if (!$row) return null;
-        $a = (array) $row;
-        $a['actual'] = $this->fullActualForMaBin($maBin, (int)$a['product_id'], $length);
-        return $a;
+        return $row ? (array) $row : null;
     }
 
     public function fullMaBinsByCode(string $code): array
@@ -50,12 +48,13 @@ class InventoryRepository
         return DB::table('TTThanhPham as TP')
             ->join('TTNhapKhoTP as NK', 'NK.TTThanhPham_ID', '=', 'TP.id')
             ->join('TTCuonDay as CD', 'CD.ThongTinNhapKho_ID', '=', 'NK.id')
-            // Match a literal segment; QR values containing % or _ are not wildcards.
-            ->whereRaw('instr(TP.MaBin, ?) > 0', ['-'.$code.'/'])
+            // So khóa Lot (giống C# TonKhoCoDau.KhoaLotSql) với mã quét nguyên văn; không phải LIKE nên % và _ không là ký tự đại diện.
+            ->whereRaw(TonKhoCoDau::KHOA_LOT_SQL.' = ?', [$code])
             ->where('TP.NhapKho', 1)->where('TP.Temp', 0)
             ->whereNull('CD.SoDau')->whereNull('CD.SoCuoi')
             ->select('TP.id as tt_thanh_pham_id', 'TP.DanhSachSP_ID as product_id',
                 'TP.MaBin as ma_bin', 'CD.ChieuDai_1cuon as standard_length')
+            ->selectRaw(TonKhoCoDau::KHOA_LOT_SQL.' as lot')
             ->distinct()->get()->map(fn($row) => (array) $row)->all();
     }
 
@@ -72,74 +71,57 @@ class InventoryRepository
             ->distinct()->pluck('TP.DanhSachSP_ID')->map(fn($id) => (int)$id)->all();
     }
 
+    // Tồn cuộn chẵn có dấu giống C# TonKhoCoDau: nhóm sản phẩm + Lot + quy cách, pool theo sản phẩm + quy cách.
+    private function nhomTonChan(int $productId): array
+    {
+        return TonKhoCoDau::docNhomTonChan(DB::connection()->getPdo(), $productId);
+    }
+
+    public function fullPoolForProduct(int $productId, int $standardLength): array
+    {
+        $nhom = array_values(array_filter($this->nhomTonChan($productId), fn($g) => $g['ChieuDai'] === $standardLength));
+        return TonKhoCoDau::tinhPoolTheoQuyCach($nhom)[$productId.'|'.$standardLength] ?? TonKhoCoDau::poolRong($productId, $standardLength);
+    }
+
     public function fullActualForProduct(int $productId, ?int $standardLength = null): int
     {
-        return array_sum(array_column($this->eligibleFullSources($productId, $standardLength), 'remaining'));
+        if ($standardLength !== null) return $this->fullPoolForProduct($productId, $standardLength)['ThucTe'];
+        return (TonKhoCoDau::tinhPoolTheoSanPham($this->nhomTonChan($productId))[$productId] ?? TonKhoCoDau::poolRong($productId, null))['ThucTe'];
     }
 
-    public function fullActualForMaBin(string $maBin, int $productId, ?int $standardLength = null): int
+    public function scannedGroup(int $productId, string $lot, int $standardLength): ?array
     {
-        return array_sum(array_column($this->eligibleFullSources($productId, $standardLength, $maBin), 'remaining'));
+        foreach ($this->nhomTonChan($productId) as $g) if ($g['Lot'] === $lot && $g['ChieuDai'] === $standardLength) return $g;
+        return null;
     }
 
-    public function fifoFullSourceForProduct(int $productId, int $standardLength): ?array
+    public function fifoFullSourceForLot(int $productId, string $lot, int $standardLength): ?array
     {
-        return $this->eligibleFullSources($productId, $standardLength)[0] ?? null;
+        return $this->eligibleFullSources($productId, $standardLength, $lot)[0] ?? null;
     }
 
-    public function fifoFullSourceForMaBin(string $maBin, int $productId, int $standardLength): ?array
-    {
-        return $this->eligibleFullSources($productId, $standardLength, $maBin)[0] ?? null;
-    }
-
-    public function fifoFullSourceForMaBins(array $maBins, int $productId, int $standardLength): ?array
-    {
-        return $this->eligibleFullSources($productId, $standardLength, $maBins)[0] ?? null;
-    }
-
-    // TAKE must not inherit CUT's optional length/MaBin filters or its historical
-    // zero-clamping of malformed inventory. This accessor is only used by TAKE.
+    // Chặn: lấy nguyên không được chọn nguồn trên toàn sản phẩm, phải theo nhóm Lot đã quét.
     public function eligibleFullSourcesForTake(int $productId): array
     {
-        throw new \LogicException('Unfiltered whole-reel TAKE is forbidden; use fifoFullSourceForMaBin.');
+        throw new \LogicException('Unfiltered whole-reel TAKE is forbidden; use fifoFullSourceForLot.');
     }
 
-    public function eligibleFullSources(int $productId, ?int $standardLength = null, string|array|null $maBin = null, bool $strict = false): array
+    /**
+     * Nguồn chẵn còn lấy được, xếp FIFO: nhóm của nguồn có Ton > 0 (không mâu thuẫn), nguồn có SoCuon > 0 và ConLai > 0.
+     * Giữ khóa cũ id, tt_thanh_pham_id, ma_bin, ChieuDai_1cuon, remaining cho nơi gọi hiện có.
+     */
+    public function eligibleFullSources(int $productId, ?int $standardLength = null, ?string $lot = null): array
     {
-        $query = DB::table('TTCuonDay as CD')
-            ->join('TTNhapKhoTP as NK', 'NK.id', '=', 'CD.ThongTinNhapKho_ID')
-            ->join('TTThanhPham as TP', 'TP.id', '=', 'NK.TTThanhPham_ID')
-            ->where('TP.DanhSachSP_ID', $productId)
-            ->where('TP.NhapKho', 1)->where('TP.Temp', 0)
-            ->whereNull('CD.SoDau')->whereNull('CD.SoCuoi');
-        if ($standardLength !== null) $query->where('CD.ChieuDai_1cuon', $standardLength);
-        if (is_array($maBin)) $query->whereIn('TP.MaBin', $maBin);
-        elseif ($maBin !== null) $query->where('TP.MaBin', $maBin);
-
-        $rows = $query->select(
-            'CD.id', 'CD.SoCuon', 'CD.ChieuDai_1cuon', 'CD.DateInsert', 'CD.Ngay',
-            'NK.NgayNhapKho', 'NK.DateInsert as nk_date_insert',
-            'TP.id as tt_thanh_pham_id', 'TP.MaBin as ma_bin', 'TP.DanhSachSP_ID as product_id'
-        )->orderByRaw("COALESCE(NULLIF(NK.NgayNhapKho,''), NULLIF(NK.DateInsert,''), NULLIF(CD.Ngay,''), NULLIF(CD.DateInsert,''), '9999-12-31') ASC")
-          ->orderBy('CD.id')->get();
-
-        if ($rows->isEmpty()) return [];
-        $ids = $rows->pluck('id')->all();
-        $take = DB::table('LichSuLayCuon')->whereIn('TTCuonDay_ID', $ids)->selectRaw('TTCuonDay_ID, SUM(SoLuong) used')->groupBy('TTCuonDay_ID')->pluck('used', 'TTCuonDay_ID');
-        $cut = DB::table('LichSuCat as LS')
-            ->join('TonCuonLe as TCL', 'TCL.id', '=', 'LS.TonCuonLe_ID')
-            ->where('LS.LoaiNguon', 'CUON_CHAN')->whereIn('TCL.TTCuonDay_ID', $ids)
-            ->selectRaw('TCL.TTCuonDay_ID, COUNT(*) used')->groupBy('TCL.TTCuonDay_ID')->pluck('used', 'TTCuonDay_ID');
-
-        $out=[];
-        foreach ($rows as $r) {
-            $rawRemaining = (int)$r->SoCuon - (int)($take[$r->id] ?? 0) - (int)($cut[$r->id] ?? 0);
-            if ($strict && ($r->SoCuon === null || (int)$r->SoCuon < 0 || $rawRemaining < 0 || (int)$r->ChieuDai_1cuon <= 0)) {
-                throw B3Exception::make('STALE_DATA', 'Dữ liệu tồn cuộn chẵn bất thường. Vui lòng kiểm tra lại.', 409);
-            }
-            $remaining = max(0, $rawRemaining);
-            if ($remaining <= 0) continue;
-            $a=(array)$r; $a['remaining']=$remaining; $out[]=$a;
+        $nguon = TonKhoCoDau::docNguonTonChan(DB::connection()->getPdo(), $productId);
+        $tonNhom = [];
+        foreach (TonKhoCoDau::gomNhom($nguon) as $g) $tonNhom[$g['Lot']."\0".$g['ChieuDai']] = $g['Ton'];
+        $out = [];
+        foreach ($nguon as $n) {
+            if ($standardLength !== null && $n['ChieuDai'] !== $standardLength) continue;
+            if ($lot !== null && $n['Lot'] !== $lot) continue;
+            if ($n['SoCuon'] <= 0 || $n['ConLai'] <= 0 || ($tonNhom[$n['Lot']."\0".$n['ChieuDai']] ?? 0) <= 0) continue;
+            $out[] = $n + ['id' => $n['TTCuonDay_ID'], 'tt_thanh_pham_id' => $n['TTThanhPham_ID'], 'ma_bin' => $n['MaBin'],
+                'product_id' => $n['SanPhamId'], 'ChieuDai_1cuon' => $n['ChieuDai'], 'remaining' => $n['ConLai']];
         }
         return $out;
     }

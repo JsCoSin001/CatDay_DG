@@ -5,6 +5,7 @@ require __DIR__.'/TestSqlite.php';
 use App\Repositories\B3\SimplePlanRepository;
 use App\Services\B3\SimplePlanService;
 if(!is_file(__DIR__.'/../../app/Repositories/B3/SimplePlanRepository.php')){fwrite(STDERR,"FAIL: repository chưa có\n");exit(1);}
+require __DIR__.'/../../app/Services/TonKho/TonKhoCoDau.php';
 require __DIR__.'/../../app/Repositories/B3/SimplePlanRepository.php';
 if(!isset($argv[1]))throw new RuntimeException('Specify input database path.');
 $tmp=tempnam(sys_get_temp_dir(),'catplan_');copy($argv[1],$tmp);

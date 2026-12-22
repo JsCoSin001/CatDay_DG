@@ -7,6 +7,7 @@ use App\Repositories\B3\InventoryRepository;
 use App\Repositories\B3\PlanRepository;
 use App\Repositories\B3\QrUsageRepository;
 use App\Repositories\B3\OperationLedgerRepository;
+use App\Services\TonKho\TonKhoCoDau;
 use App\Support\B3\B3Exception;
 use App\Support\B3\B3Transaction;
 
@@ -45,11 +46,7 @@ class ExecutionService
             if($done >= (int)$qc['SoLuongCuonCanLay']) throw B3Exception::make('PLAN_REQUIREMENT_COMPLETED','Số lượng lấy nguyên của sản phẩm này đã hoàn thành.',409);
             $productId=(int)$item['DanhSachMaSP_ID'];
             $length=(int)$qc['ChieuDai1Cuon'];
-            $actual=$this->inventory->fullActualForProduct($productId,$length);
-            $reserved=$this->inventory->fullReservedForProductLength($productId,$length);
-            if($actual<$reserved) throw B3Exception::make('STALE_DATA','Tồn kho hoặc đặt trước đã thay đổi.',409);
-            $fifo=$this->inventory->fifoFullSourceForMaBins($source['ma_bins'],$productId,$length);
-            if(!$fifo) throw B3Exception::make('INSUFFICIENT_FULL_STOCK','MaBin được quét không còn cuộn có chiều dài phù hợp.',409);
+            $fifo=$this->kiemTraTonChan($productId,(string)$source['lot'],$length);
             $this->qrUsage->ensureUnused($source['raw_qr']);
             $historyId=$this->exec->insertWhole($itemId,(int)$fifo['id'],$quyCachId,$actor->username,$token);
             $this->qrUsage->markWholeTaken($source['raw_qr'],$historyId,$actor->username);
@@ -57,6 +54,21 @@ class ExecutionService
                 ['version'=>1,'source'=>$fifo,'reel'=>null,'group'=>null]);
             return $this->resultForPlan($planId, (int) $actor->getAuthIdentifier());
         });
+    }
+
+    /** Kiểm tra tồn chẵn có dấu của nhóm Lot đã quét và pool quy cách; trả nguồn FIFO để ghi lịch sử. */
+    private function kiemTraTonChan(int $productId,string $lot,int $length):array
+    {
+        $nhom=$this->inventory->scannedGroup($productId,$lot,$length);
+        if(!$nhom || (!$nhom['MauThuan'] && $nhom['Ton']<=0)) throw B3Exception::make('INSUFFICIENT_FULL_STOCK','Không còn đủ cuộn chẵn để thực hiện.',409);
+        $pool=$this->inventory->fullPoolForProduct($productId,$length);
+        if($nhom['MauThuan'] || $pool['CoMauThuan'])
+            throw B3Exception::make('TON_MAU_THUAN','Tồn cuộn chẵn đang mâu thuẫn, không công bố số tồn. '.implode(' ',$pool['CanhBao']),409);
+        $khaDung=TonKhoCoDau::tinhKhaDung($pool['ThucTe'],$this->inventory->fullReservedForProductLength($productId,$length));
+        if($khaDung['Thieu']>0) throw B3Exception::make('STALE_DATA','Tồn kho hoặc đặt trước đã thay đổi.',409);
+        $fifo=$this->inventory->fifoFullSourceForLot($productId,$lot,$length);
+        if(!$fifo) throw B3Exception::make('INSUFFICIENT_FULL_STOCK','Không còn đủ cuộn chẵn để thực hiện.',409);
+        return $fifo;
     }
 
     public function cut(string $rawQr,int $planId,int $itemId,int $groupId,int $detailId,?int $endValue,?int $direction,string $token,User $actor,?string $sourceVersion=null,?int $expectedCutLength=null):array
@@ -85,13 +97,7 @@ class ExecutionService
                 if($cutLen===$std) throw B3Exception::make('STALE_DATA','Dữ liệu kế hoạch không còn phù hợp để cắt lẻ. Vui lòng kiểm tra lại kế hoạch.',409);
                 $groupRemaining=(int)\Illuminate\Support\Facades\DB::table('KeHoachCatChiTiet as CT')->leftJoin('LichSuCat as LS','LS.KeHoachCatChiTiet_ID','=','CT.id')->where('CT.KeHoachCatNhom_ID',$groupId)->whereNull('LS.id')->sum('CT.ChieuDaiCanCat');
                 if($groupRemaining>$std) throw B3Exception::make('STALE_DATA','Dữ liệu đã thay đổi. Vui lòng quét lại để cập nhật.',409);
-                $productActual=$this->inventory->fullActualForProduct((int)$item['DanhSachMaSP_ID'],$std);
-                $productReserved=$this->inventory->fullReservedForProductLength((int)$item['DanhSachMaSP_ID'],$std);
-                if($productActual<$productReserved) throw B3Exception::make('STALE_DATA','Dữ liệu đã thay đổi. Vui lòng quét lại để cập nhật.',409);
-                $actual=(int)$source['full']['actual'];
-                if($actual<=0) throw B3Exception::make('INSUFFICIENT_FULL_STOCK','Không còn đủ cuộn chẵn để thực hiện.',409);
-                $fifo=$this->inventory->fifoFullSourceForMaBins($source['ma_bins'],(int)$item['DanhSachMaSP_ID'],$std);
-                if(!$fifo) throw B3Exception::make('INSUFFICIENT_FULL_STOCK','Không còn đủ cuộn chẵn để thực hiện.',409);
+                $fifo=$this->kiemTraTonChan((int)$item['DanhSachMaSP_ID'],(string)$source['lot'],$std);
                 $c=$this->calc->firstCut($std,$cutLen,$endValue,$direction);
                 $this->qrUsage->ensureUnused($source['raw_qr']);
                 $partialId=$this->exec->createPartial(['MaCuon'=>$source['raw_qr'],'TTThanhPham_ID'=>(int)$fifo['tt_thanh_pham_id'],'TTCuonDay_ID'=>(int)$fifo['id'],'SoDau'=>$c['soDauSau'],'SoCuoi'=>$c['soCuoiSau'],'TrangThai'=>$c['remainingLength']===0?'HET':'ACTIVE','GhiChu'=>null]);
@@ -112,7 +118,8 @@ class ExecutionService
                     : $this->calc->partialCut((int)$p['SoDau'],(int)$p['SoCuoi'],$cutLen);
                 $adjustment=$this->markerAdjustment($p,$c,$endValue,$direction);
                 $historyId=$this->exec->insertCut($this->cutHistory($detailId,(int)$p['id'],'CUON_LE',$cutLen,$c,$source['raw_qr'],$actor->username,$token,$adjustment));
-                $this->exec->updatePartial((int)$p['id'],$c['soDauSau'],$c['soCuoiSau'],$c['remainingLength']===0?'HET':'ACTIVE');
+                if($this->exec->updatePartial((int)$p['id'],$c['soDauSau'],$c['soCuoiSau'],$c['remainingLength']===0?'HET':'ACTIVE')!==1)
+                    throw B3Exception::make('STALE_DATA','Dữ liệu đã thay đổi. Vui lòng quét lại để cập nhật.',409);
             }
             $this->recordOperation('CUT',$historyId,$planId,$itemId,$token,$actor,$before);
             return $this->resultForPlan($planId, (int) $actor->getAuthIdentifier())

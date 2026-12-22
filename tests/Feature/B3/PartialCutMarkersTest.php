@@ -21,6 +21,9 @@ class PartialCutMarkersTest extends TestCase
         DB::purge('sqlite');
         $this->assertSame(':memory:', DB::connection()->getDatabaseName());
         $this->createFactoryFlowSchema();
+        // Bảng nhật ký thao tác và phiên bản dữ liệu B3 (giống Migration_B2B3_ExecutionEdit_20261026.sql); thiếu thì quét/lấy/cắt trả 500.
+        DB::unprepared("CREATE TABLE B3PhienBanDuLieu(Khoa TEXT PRIMARY KEY,GiaTri INTEGER NOT NULL CHECK(GiaTri>=0)); INSERT INTO B3PhienBanDuLieu VALUES('FACTORY',0);");
+        DB::unprepared("CREATE TABLE B3ThaoTac( ThuTu INTEGER PRIMARY KEY AUTOINCREMENT, MaThaoTac TEXT NOT NULL UNIQUE, Loai TEXT NOT NULL CHECK(Loai IN('TAKE','CUT')), LichSu_ID INTEGER NOT NULL, KeHoach_ID INTEGER NOT NULL,KeHoachHang_ID INTEGER NOT NULL, TonCuonLe_ID INTEGER,TTCuonDay_ID INTEGER NOT NULL,QuyCachCuonChan_ID INTEGER, RawQr TEXT NOT NULL,NguoiGuiGoc_ID INTEGER NOT NULL,NguoiGuiGoc TEXT NOT NULL, TrangThai TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(TrangThai IN('ACTIVE','HUY')), TruocJson TEXT NOT NULL,SauJson TEXT NOT NULL, ThoiGianGhiNhan TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')), UNIQUE(Loai,LichSu_ID));");
         DB::table('users')->insert(['user_id' => 1, 'username' => 'worker', 'password_hash' => 'x', 'is_active' => 1]);
         DB::table('DanhSachMaSP')->insert(['id' => 1, 'Ten' => 'SP', 'Ma' => 'SP']);
         DB::table('TTThanhPham')->insert(['id' => 10, 'DanhSachSP_ID' => 1, 'MaBin' => 'E7-MB001/4-01-00', 'NhapKho' => 1, 'Temp' => 0]);
@@ -210,5 +213,13 @@ class PartialCutMarkersTest extends TestCase
         $this->cut(['end_value' => 800, 'direction' => -1], ['operation_token' => '22222222-2222-4222-8222-222222222222'])
             ->assertStatus(409)->assertJsonPath('error_code', 'DETAIL_ALREADY_DONE');
         $this->assertPartialAndHistory(89, 500, 400, 1);
+    }
+    public function test_cap_nhat_cuon_le_khong_dung_mot_dong_thi_huy(): void
+    {
+        DB::statement("CREATE TRIGGER bo_qua_cap_nhat BEFORE UPDATE ON TonCuonLe BEGIN SELECT RAISE(IGNORE); END;");
+        $this->cut()->assertStatus(409)->assertJsonPath('error_code', 'STALE_DATA');
+        $this->assertSame(0, DB::table('LichSuCat')->count());
+        $this->assertSame(0, DB::table('B3ThaoTac')->count());
+        $this->assertDatabaseHas('TonCuonLe', ['id' => 70, 'SoDau' => 0, 'SoCuoi' => 411, 'TrangThai' => 'ACTIVE']);
     }
 }
