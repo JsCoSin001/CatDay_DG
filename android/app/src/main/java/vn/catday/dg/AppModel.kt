@@ -34,6 +34,8 @@ class MaterialDraft(val row: JSONObject, stock: JSONObject) {
     val number get() = row.getInt("row")
     val product get() = row.getLong("product_id")
 }
+/** Thông báo nổi tự tắt (xanh = thành công, đỏ = bị từ chối); ma để biết thông báo nào đang hiện. */
+data class ThongBaoNoi(val tieuDe:String,val noiDung:String,val tot:Boolean,val ma:Long)
 class AppModel(app: Application): AndroidViewModel(app) {
     private val api = Api(BuildConfig.SERVER_URL)
     private val journal = Journal(app)
@@ -102,6 +104,10 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var confirmPlan by mutableStateOf(false)
     init { try { pending=journal.read() } catch(_:Exception){journalFault=true;notice("Không đọc được nhật ký giao dịch. Không thực hiện ghi dữ liệu trước khi quản trị kiểm tra.") } }
     private fun notice(text:String, good:Boolean=false){message=text;messageGood=good}
+    var thongBaoNoi by mutableStateOf<ThongBaoNoi?>(null); private set
+    private var maThongBao=0L
+    private fun baoNoi(tieuDe:String,noiDung:String,tot:Boolean){thongBaoNoi=ThongBaoNoi(tieuDe,noiDung,tot,++maThongBao)}
+    fun tatThongBaoNoi(ma:Long){if(thongBaoNoi?.ma==ma)thongBaoNoi=null}
     fun clearMessage(){message=""}
     private fun show(id:String){screen=id}
     private suspend fun request(path:String,data:JSONObject?=null,query:Map<String,String> = emptyMap())=withContext(Dispatchers.IO){api.call(path,data,query)}
@@ -304,7 +310,11 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val saved=r.o("plan").s("code");clearPending();clearPlanning();show("02");notice("Đã lưu kế hoạch $saved.",true)
     }
 
-    private fun parsePlan(j:JSONObject)=PlanSummary(j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getInt("executed_count"),j.getInt("exported_count"),j.getInt("pending_count"))
+    private fun parseTienDoLoai(j:JSONObject)=TienDoLoai(j.getInt("planned"),j.getInt("executed"),j.getInt("exported"))
+    private fun parsePlan(j:JSONObject)=PlanSummary(j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getInt("executed_count"),j.getInt("exported_count"),j.getInt("pending_count"),j.optInt("planned_count",0),
+        j.items("products").map{p->TienDoSanPham(p.s("product_code"),p.s("product_name"),parseTienDoLoai(p.o("whole")),parseTienDoLoai(p.o("cut")))})
+    /** Tóm tắt một kế hoạch bắt buộc có số kế hoạch và danh sách sản phẩm (danh sách kế hoạch thì không). */
+    private fun parseSummary(j:JSONObject):PlanSummary{require(j.has("planned_count") && j.has("products")){"Tiến độ thiếu số kế hoạch. Cập nhật máy chủ."};return parsePlan(j)}
     private fun parseItem(j:JSONObject)=ExportItem(j.getString("kind"),j.getLong("history_id"),j.getLong("plan_id"),j.getString("plan_code"),j.s("customer"),j.getString("product_code"),j.s("product_name"),j.getLong("length_m"),if(j.isNull("start_marker"))null else j.getLong("start_marker"),if(j.isNull("end_marker"))null else j.getLong("end_marker"),j.s("source_code"),j.s("performed_by"),j.s("performed_at"),j.getBoolean("exported"),j.s("exported_by"),j.s("exported_at"),j.getLong("revision"),j.getLong("planned_length_m"),j.getBoolean("length_mismatch"))
     private fun buildCutLabels(j:JSONObject):List<LabelPayload>{
         val e=j.o("export_segment")
@@ -315,7 +325,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     private suspend fun loadB4Plans(){val r=request("api/b4/plans",query=mapOf("q" to b4Search));b4Plans=r.items("plans").map(::parsePlan);val invalid=r.optJSONArray("invalid_plan_ids")?.length()?:0;if(invalid>0)notice("Có $invalid kế hoạch có dữ liệu lịch sử không hợp lệ. Cần đối chiếu tại B2.")}
     fun openB4()=run {require(exporter && pending==null && !journalFault){"Không thể mở chức năng xuất kho."};resetB4();show("B4-01");loadB4Plans()}
     fun searchB4Plans()=run {require(screen=="B4-01" && exporter && pending==null && !journalFault);loadB4Plans()}
-    private suspend fun refreshB4(id:Long){val p=parsePlan(request("api/b4/plans/$id/summary").o("summary"));require(p.id==id);b4=b4.choosePlan(p);b4Generation++}
+    private suspend fun refreshB4(id:Long){val p=parseSummary(request("api/b4/plans/$id/summary").o("summary"));require(p.id==id);b4=b4.choosePlan(p);b4Generation++}
     fun chooseB4Plan(id:Long)=run {require(screen=="B4-01" && exporter && pending==null && !journalFault && b4Plans.any{it.id==id});b4=B4State();b4Generation++;refreshB4(id)}
     fun refreshB4Plan()=run{val p=b4.plan?:return@run;require(screen=="B4-01" && exporter && pending==null && !journalFault);b4=b4.copy(summaryFresh=false);refreshB4(p.id)}
     fun resolveB4(raw:String,generation:Long=b4Generation){
@@ -336,14 +346,16 @@ class AppModel(app: Application): AndroidViewModel(app) {
         b4=B4State(plan=old,phase=B4Phase.READY,summaryFresh=false);b4Generation++;show("B4-01")
         val time=try{java.time.Instant.parse(item.exportedAt).atZone(java.time.ZoneId.of("Asia/Ho_Chi_Minh")).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss"))}catch(_:Exception){item.exportedAt}
         val text=if(recovered)"Kiện đã xuất: ${item.exportedBy} · $time" else "Xác nhận xuất kho thành công · ${item.lengthM} m"
-        notice(text,true)
+        if(recovered)notice(text,true) else {clearMessage();baoNoi("Đã xác nhận xuất kho","${item.planCode} · ${item.lengthM} m",true)}
         try{refreshB4(item.planId)}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;notice("$text. Chưa tải được tiến độ; hãy tải lại trước khi quét tiếp.",true)}
     }
-    fun confirmB4(){
+    /** dongYLech = người dùng đã chọn "Có, xuất kho" trong hộp hỏi chiều dài khác kế hoạch. */
+    fun confirmB4(dongYLech:Boolean=false){
         if(!b4ConfirmAllowed)return
+        val xacNhanLech=b4.item?.xacNhanLechGuiDi(dongYLech)?:return
         run {
             val item=b4.item?:return@run
-            val b=obj("plan_id" to item.planId,"kind" to item.kind,"history_id" to item.historyId,"raw_qr" to b4.rawQr,"snapshot" to b4.snapshot,"revision" to item.revision,"length_diff_acknowledged" to false)
+            val b=obj("plan_id" to item.planId,"kind" to item.kind,"history_id" to item.historyId,"raw_qr" to b4.rawQr,"snapshot" to b4.snapshot,"revision" to item.revision,"length_diff_acknowledged" to xacNhanLech)
             b4=b4.copy(phase=B4Phase.SAVING);b4Generation++
             remember("EXPORT",JSONObject(b.toString()).put("display_plan",item.planCode).put("display_length",item.lengthM))
             try{
@@ -351,7 +363,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
                 finishB4(saved,false)
             }catch(e:Exception){
                 if(e is kotlinx.coroutines.CancellationException)throw e
-                if(pending!=null && e is ApiError && B4RecoveryRules.definitiveRejection(e.writeOutcome)) {clearPending();b4=b4.clearCandidate();b4Generation++;show("B4-01");notice(e.message.orEmpty())
+                if(pending!=null && e is ApiError && B4RecoveryRules.definitiveRejection(e.writeOutcome)) {clearPending();b4=b4.clearCandidate();b4Generation++;show("B4-01");clearMessage();baoNoi("Chưa xuất kho",e.message.orEmpty(),false)
                     try{refreshB4(item.planId)}catch(r:Exception){if(r is kotlinx.coroutines.CancellationException)throw r}}
                 else if(pending!=null){b4=b4.copy(phase=B4Phase.RECOVERY);show("11");notice("Chưa xác định kết quả xuất kho. Kiểm tra trạng thái trước khi tiếp tục.")}
                 else throw e

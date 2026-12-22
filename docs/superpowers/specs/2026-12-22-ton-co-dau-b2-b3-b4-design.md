@@ -163,9 +163,41 @@ Ví dụ: nhập 49, đã lấy 4 → thực tế 45. Đặt trước 80, thực
   nên backend không cần nhận request thiếu `revision`. Trong lúc chờ anh duyệt hộp Yes/No, kiện có chiều dài khác kế hoạch
   sẽ bị từ chối với thông báo `EXPORT_LENGTH_CONFIRM_REQUIRED` trên Android (không ghi gì).
 - Gửi lại `revision`; tải lại tóm tắt sau mỗi lần xác nhận (thành công hay lỗi) và khi quay lại màn chọn kế hoạch (AD05).
-- **Cần anh duyệt giao diện trước khi làm**: hộp Yes/No khi chiều dài thực tế khác kế hoạch, và cách hiển thị mẫu số tiến độ.
+- **Cần anh duyệt giao diện trước khi làm** (đã duyệt 22/12, xem 7.3): hộp Yes/No khi chiều dài thực tế khác kế hoạch, và cách hiển thị mẫu số tiến độ.
   Tôi sẽ mô phỏng hai màn này như vòng kiểm kê. Backend làm trước, Android phần này làm sau khi anh duyệt.
 - Cảnh báo pool mâu thuẫn/âm ở B2 Android cũng cần mô phỏng; trong lúc chờ, Android chỉ thấy khả dụng 0 như dữ liệu trả về.
+
+### 7.3. Giao diện Android đã duyệt (bổ sung 22/12)
+
+Anh duyệt bản mô phỏng ngày 22/12 ("đồng ý", kèm "bổ sung thêm nút cho phép xuất khi lệch kế hoạch"):
+https://claude.ai/artifact/WMzH9pmHaYChA2WWXjcNge. Chỉ sửa Android; backend đợt 1–3 đã trả đủ dữ liệu. Giữ nguyên kiểu màn hiện có, chỉ thêm phần dưới đây.
+
+**B4-02, kiện lệch chiều dài** (`ExportItem.lengthMismatch = true`)
+- Dòng trạng thái chữ cam `#B45309` "Lệch kế hoạch – Cần xác nhận" thay cho "Hợp lệ – Chờ xuất".
+- Nhãn chiều dài đổi thành "Chiều dài xuất (thực tế)" cho mọi kiện. Kiện lệch có thêm ô cam: "Kế hoạch {plannedLengthM} m" và "Chênh lệch {−|+}{|lengthM − plannedLengthM|} m".
+- Nút chính đổi thành nút cam "XUẤT THEO CHIỀU DÀI THỰC TẾ". Bấm nút mở hộp Có/Không: tiêu đề "Chiều dài khác kế hoạch",
+  nội dung "Kế hoạch X m, thực tế Y m (thiếu|dư Z m). Vẫn xuất kho theo Y m?", nút "Không" (đóng, không gửi) và "Có, xuất kho"
+  (gửi `length_diff_acknowledged = true`). Kiện không lệch giữ nút xanh "XÁC NHẬN XUẤT KHO", gửi `false` như hiện nay.
+- App không bao giờ gửi `true` cho kiện không lệch, và không gửi yêu cầu cho kiện lệch khi chưa chọn "Có".
+
+**Kết quả xác nhận B4** dùng thông báo nổi tự tắt như kiểm kê (xanh khoảng 1,5 giây, đỏ khoảng 3 giây, không có nút OK),
+nổi trên màn B4-01 sau khi chuyển màn. Thành công: "Đã xác nhận xuất kho" / "{mã kế hoạch} · {chiều dài} m". Máy chủ từ chối dứt khoát:
+"Chưa xuất kho" / thông điệp của máy chủ. Các trường hợp chưa rõ kết quả và lỗi tải lại tiến độ giữ cách báo hiện có (dòng thông báo cố định, màn phục hồi).
+
+**B4-01, tiến độ**
+- `PlanSummary` thêm `planned` (`planned_count`) và danh sách sản phẩm (`products`: mã, tên, `whole` và `cut`, mỗi loại có `planned`, `executed`, `exported`).
+  Danh sách kế hoạch (`/api/b4/plans`) không có hai trường này thì để 0 và rỗng; tóm tắt (`/summary`) bắt buộc có.
+- Ba số lớn: "Đã thực hiện {executed}/{planned}", "Đã xuất {exported}/{planned}", "Chờ xuất {pending}" (không mẫu số). Khi `planned = 0` thì bỏ mẫu số.
+- Thanh xanh = đã xuất / kế hoạch (khi `planned > 0`). Dòng nhỏ "Kế hoạch {planned} kiện · số sau dấu / là số kiện kế hoạch".
+- Mục gập "Theo sản phẩm ({n})", mở sẵn: mỗi sản phẩm một khung, tên, mã, bảng hai cột "Đã làm" và "Đã xuất" cho dòng "Lấy nguyên" và "Cắt lẻ".
+  Dòng nào có `planned = 0` và `executed = 0` thì không hiện. Tiến độ cũ thì mọi số hiện "—" như hiện nay. Ô tìm kế hoạch giữ nguyên.
+
+**B2, thẻ vật tư, quy cách có `has_conflict = true`**
+- Ngay dưới tiêu đề "Cuộn chẵn · {length} m": ô cam, dòng đậm "Không công bố số tồn quy cách này", từng câu trong `warnings`
+  (nguyên văn máy chủ, mỗi câu một dòng), rồi câu "Khả dụng tạm tính 0. Báo kho kiểm tra lại trước khi lập kế hoạch quy cách này.".
+- Trong "Chi tiết nhu cầu và tồn kho", dòng "Tồn thực tế" hiện chữ cam "Không công bố" thay cho số. "Tối đa" và "Tồn khả dụng" vẫn lấy theo `available` (bằng 0).
+- Quy cách không mâu thuẫn hiển thị như cũ. Cảnh báo khác (nhóm âm, nguồn thường âm) không thuộc mô phỏng đã duyệt nên chưa hiện.
+- Cố lưu vẫn bị máy chủ từ chối như đợt 1, thông báo đỏ cố định ở đầu màn như cách báo lỗi hiện có.
 
 ## 8. Kiểm thử
 

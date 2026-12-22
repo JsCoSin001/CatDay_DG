@@ -16,13 +16,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,7 +84,7 @@ class MainActivity: ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 }
-private val Blue=Color(0xFF0D6EFD);private val Green=Color(0xFF198754);private val Bg=Color(0xFFF4F8FC);private val Ink=Color(0xFF17334F);private val Muted=Color(0xFF526B85);private val Red=Color(0xFFB42318);private val Line=Color(0xFFD6E1ED);private val Pale=Color(0xFFEAF3FF)
+private val Blue=Color(0xFF0D6EFD);private val Green=Color(0xFF198754);private val Bg=Color(0xFFF4F8FC);private val Ink=Color(0xFF17334F);private val Muted=Color(0xFF526B85);private val Red=Color(0xFFB42318);private val Line=Color(0xFFD6E1ED);private val Pale=Color(0xFFEAF3FF);private val Orange=Color(0xFFB45309);private val Brown=Color(0xFF7A4A0B)
 private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(n)
 @Composable private fun Small(t:String){Text(t,fontSize=13.sp,color=Muted)}
 @Composable private fun Heading(t:String){Text(t,fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=Ink)}
@@ -100,7 +105,15 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 @Composable private fun Frame(m:AppModel,title:String,account:Boolean=false,footer:(@Composable ColumnScope.()->Unit)?=null,body:@Composable ColumnScope.()->Unit){Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){Header(title,m,account=account);if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){Notice(m);body()};footer?.invoke(this)}}
 @Composable private fun CatDay(m:AppModel){
     BackHandler(m.screen!="01" || m.passwordOpen){if(m.passwordOpen&&!m.busy)m.passwordOpen=false else m.back()}
-    Surface(Modifier.fillMaxSize(),color=Bg){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);"B4-01"->ExportMain(m);"B4-02"->ExportReview(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m)}
+    Surface(Modifier.fillMaxSize(),color=Bg){Box(Modifier.fillMaxSize()){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);"B4-01"->ExportMain(m);"B4-02"->ExportReview(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m);m.thongBaoNoi?.let{HienThongBaoNoi(it,m)}}}
+}
+/** Thông báo nổi tự tắt: xanh khoảng 1,5 giây, đỏ khoảng 3 giây, không có nút OK. */
+@Composable private fun BoxScope.HienThongBaoNoi(t:ThongBaoNoi,m:AppModel){
+    LaunchedEffect(t.ma){kotlinx.coroutines.delay(if(t.tot)1500L else 3000L);m.tatThongBaoNoi(t.ma)}
+    Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start=16.dp,end=16.dp,top=72.dp).fillMaxWidth().shadow(8.dp,RoundedCornerShape(10.dp)).background(if(t.tot)Color(0xFF146C43) else Red,RoundedCornerShape(10.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Box(Modifier.size(26.dp).border(2.dp,Color.White,CircleShape),contentAlignment=Alignment.Center){Text(if(t.tot)"✓" else "!",color=Color.White,fontWeight=FontWeight.Bold,fontSize=15.sp)}
+        Column(verticalArrangement=Arrangement.spacedBy(2.dp)){Text(t.tieuDe,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=15.sp);if(t.noiDung.isNotBlank())Text(t.noiDung,color=Color.White,fontSize=13.sp)}
+    }
 }
 @Composable private fun Login(m:AppModel){var name by remember{mutableStateOf("")};var password by remember{mutableStateOf("")};Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.Center){Spacer(Modifier.height(90.dp));Panel{Heading("Đăng nhập");Field("Tên đăng nhập",name,{name=it},!m.busy);Field("Mật khẩu",password,{password=it},!m.busy,password=true);Primary("ĐĂNG NHẬP",!m.busy){m.login(name,password);password=""};if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Notice(m)};Spacer(Modifier.height(20.dp))}}
 @Composable private fun Home(m:AppModel){Frame(m,"CatDay_DG",footer={Secondary("Đăng xuất",!m.busy,m::logout)}){Small("Người dùng: ${m.user?.s("username").orEmpty()}");Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3)};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};if(m.exporter)Box(Modifier.weight(1f)){HomeTile("Xác nhận xuất kho","Quét QR xuất hàng",!m.busy,m::openB4)}else Spacer(Modifier.weight(1f))}}}
@@ -130,9 +143,18 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
     }
     if(m.confirmPlan)AlertDialog(onDismissRequest={m.confirmPlan=false},title={Heading("Kiểm tra kế hoạch")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)){m.drafts.values.filter{it.total>0}.forEach{DataLine(it.row.s("name"),"${fmt(it.total)} m")};DataLine("Tổng đang nhập","${fmt(m.total)} m")}},confirmButton={TextButton(onClick=m::savePlan,enabled=!m.busy){Text("Xác nhận lưu")}},dismissButton={TextButton(onClick={m.confirmPlan=false}){Text("Hủy")}})
 }
-@Composable private fun MaterialCard(m:AppModel,d:MaterialDraft){Panel{Row{Text(d.row.s("name"),fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text("${fmt(d.total)} m",fontWeight=FontWeight.Bold,color=Blue)};Collapsible("Chi tiết nhu cầu và tồn kho"){DataLine("Nhu cầu Excel",d.row.s("quantity")+" m");d.full.forEach{f->DataLine("Quy cách", "${f.length} m");DataLine("Tồn thực tế",f.stock.s("actual")+" cuộn");DataLine("Đặt trước",f.stock.s("reserved")+" cuộn");DataLine("Nháp dòng khác",m.fullOther(d,f).toString());DataLine("Tồn khả dụng",m.fullAvailable(d,f).toString())};d.partial.firstOrNull{it.id==d.chosenPartial}?.let{p->DataLine("LOT",p.stock.s("lot"));DataLine("Tồn thực tế",p.stock.s("actual")+" m");DataLine("Đặt trước",p.stock.s("reserved")+" m");DataLine("Số đầu / cuối",p.stock.s("start")+" / "+p.stock.s("end"));DataLine("Nháp dòng khác",m.partialOther(d,p).toString());DataLine("Tồn khả dụng",m.partialAvailable(d,p).toString()+" m")}}
+/** Quy cách có Lot mâu thuẫn chuyển lẻ: máy chủ không công bố số tồn, khả dụng 0. Câu cảnh báo lấy nguyên văn máy chủ. */
+@Composable private fun CanhBaoMauThuan(stock:JSONObject){
+    val canhBao=stock.optJSONArray("warnings")?.let{a->(0 until a.length()).map{a.optString(it)}}.orEmpty().filter{it.isNotBlank()}
+    Column(Modifier.fillMaxWidth().background(Color(0xFFFFF4E5),RoundedCornerShape(8.dp)).border(1.dp,Color(0xFFF5C27A),RoundedCornerShape(8.dp)).padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text("Không công bố số tồn quy cách này",fontWeight=FontWeight.Bold,fontSize=14.sp,color=Brown)
+        canhBao.forEach{Text(it,fontSize=13.sp,color=Brown)}
+        Text("Khả dụng tạm tính 0. Báo kho kiểm tra lại trước khi lập kế hoạch quy cách này.",fontSize=13.sp,color=Brown)
+    }
+}
+@Composable private fun MaterialCard(m:AppModel,d:MaterialDraft){Panel{Row{Text(d.row.s("name"),fontWeight=FontWeight.Bold,modifier=Modifier.weight(1f));Text("${fmt(d.total)} m",fontWeight=FontWeight.Bold,color=Blue)};Collapsible("Chi tiết nhu cầu và tồn kho"){DataLine("Nhu cầu Excel",d.row.s("quantity")+" m");d.full.forEach{f->DataLine("Quy cách", "${f.length} m");if(f.stock.optBoolean("has_conflict"))Row(Modifier.fillMaxWidth()){Small("Tồn thực tế");Spacer(Modifier.weight(1f));Text("Không công bố",fontWeight=FontWeight.Medium,color=Orange)} else DataLine("Tồn thực tế",f.stock.s("actual")+" cuộn");DataLine("Đặt trước",f.stock.s("reserved")+" cuộn");DataLine("Nháp dòng khác",m.fullOther(d,f).toString());DataLine("Tồn khả dụng",m.fullAvailable(d,f).toString())};d.partial.firstOrNull{it.id==d.chosenPartial}?.let{p->DataLine("LOT",p.stock.s("lot"));DataLine("Tồn thực tế",p.stock.s("actual")+" m");DataLine("Đặt trước",p.stock.s("reserved")+" m");DataLine("Số đầu / cuối",p.stock.s("start")+" / "+p.stock.s("end"));DataLine("Nháp dòng khác",m.partialOther(d,p).toString());DataLine("Tồn khả dụng",m.partialAvailable(d,p).toString()+" m")}}
     if(d.full.isEmpty())Small("Không có cuộn chẵn khả dụng.")
-    d.full.forEach{f->key(f.length){HorizontalDivider();Heading("Cuộn chẵn · ${fmt(f.length)} m");Field("Số cuộn lấy nguyên · tối đa ${m.fullAvailable(d,f)}",f.whole,{f.whole=it},!m.busy,number=true,placeholder="0");f.groups.forEachIndexed{idx,g->Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(5.dp)){Field("Chiều dài cắt lẻ · nhóm ${idx+1}",g,{f.groups[idx]=it},!m.busy,placeholder="100;200",modifier=Modifier.weight(1f));TextButton(onClick={f.groups.removeAt(idx)},enabled=!m.busy){Text("×")}}};Secondary("+ Thêm nhóm cắt lẻ",!m.busy&&f.groups.size<2000){f.groups.add("")};if(!f.valid||f.count>m.fullAvailable(d,f))Text("Số cuộn hoặc chiều dài nhóm không hợp lệ.",color=Red,fontSize=13.sp)}}
+    d.full.forEach{f->key(f.length){HorizontalDivider();Heading("Cuộn chẵn · ${fmt(f.length)} m");if(f.stock.optBoolean("has_conflict"))CanhBaoMauThuan(f.stock);Field("Số cuộn lấy nguyên · tối đa ${m.fullAvailable(d,f)}",f.whole,{f.whole=it},!m.busy,number=true,placeholder="0");f.groups.forEachIndexed{idx,g->Row(verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.spacedBy(5.dp)){Field("Chiều dài cắt lẻ · nhóm ${idx+1}",g,{f.groups[idx]=it},!m.busy,placeholder="100;200",modifier=Modifier.weight(1f));TextButton(onClick={f.groups.removeAt(idx)},enabled=!m.busy){Text("×")}}};Secondary("+ Thêm nhóm cắt lẻ",!m.busy&&f.groups.size<2000){f.groups.add("")};if(!f.valid||f.count>m.fullAvailable(d,f))Text("Số cuộn hoặc chiều dài nhóm không hợp lệ.",color=Red,fontSize=13.sp)}}
     HorizontalDivider();Heading("Cuộn lẻ");Combo("Chọn cuộn lẻ",d.partial.firstOrNull{it.id==d.chosenPartial},d.partial,{p->p.stock.s("lot")+" · ${m.partialAvailable(d,p)} m"+(if(p.meters>0)" · Đã nhập ${p.meters} m" else "")},!m.busy){d.chosenPartial=it.id};d.partial.firstOrNull{it.id==d.chosenPartial}?.let{p->Field("Chiều dài cắt · khả dụng ${m.partialAvailable(d,p)} m",p.cuts,{p.cuts=it},!m.busy,placeholder="100;200");if(Rules.cuts(p.cuts)==null||p.meters>m.partialAvailable(d,p))Text("Chiều dài cắt không hợp lệ hoặc vượt tồn.",color=Red,fontSize=13.sp)};if(d.partial.isEmpty())Small("Không có cuộn lẻ.")
 }}
 
@@ -186,13 +208,28 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
         }
         if(p!=null)Panel{
             Heading("Tiến độ xuất kho")
-            if(!state.summaryFresh)Small("Tiến độ chưa được cập nhật.")
+            val moi=state.summaryFresh
+            if(!moi)Small("Tiến độ chưa được cập nhật.")
+            val mauSo=if(p.planned>0)"/${p.planned}" else ""
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                listOf("Đã thực hiện" to p.executed,"Đã xuất" to p.exported,"Chờ xuất" to p.pending).forEachIndexed{index,pair->
-                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text(if(state.summaryFresh)pair.second.toString() else "—",fontSize=25.sp,fontWeight=FontWeight.Bold,color=if(index==1)Green else Blue);Text(pair.first,fontSize=12.sp,color=Muted,textAlign=TextAlign.Center)}
+                listOf(Triple("Đã thực hiện","${p.executed}$mauSo",Blue),Triple("Đã xuất","${p.exported}$mauSo",Green),Triple("Chờ xuất",p.pending.toString(),Blue)).forEach{(nhan,so,mau)->
+                    Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text(if(moi)so else "—",fontSize=25.sp,fontWeight=FontWeight.Bold,color=mau);Text(nhan,fontSize=12.sp,color=Muted,textAlign=TextAlign.Center)}
                 }
             }
-            if(state.summaryFresh&&p.executed>0)LinearProgressIndicator(progress={p.exported.toFloat()/p.executed},modifier=Modifier.fillMaxWidth(),color=Green)
+            if(moi&&p.planned>0){LinearProgressIndicator(progress={p.exported.toFloat()/p.planned},modifier=Modifier.fillMaxWidth(),color=Green);Small("Kế hoạch ${p.planned} kiện · số sau dấu / là số kiện kế hoạch")}
+            else if(moi&&p.executed>0)LinearProgressIndicator(progress={p.exported.toFloat()/p.executed},modifier=Modifier.fillMaxWidth(),color=Green)
+            if(p.products.isNotEmpty()){
+                var moSanPham by remember{mutableStateOf(true)}
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth().heightIn(min=40.dp).clickable{moSanPham=!moSanPham},verticalAlignment=Alignment.CenterVertically){Text("Theo sản phẩm (${p.products.size})",fontWeight=FontWeight.SemiBold,modifier=Modifier.weight(1f));Text(if(moSanPham)"⌃" else "⌄",color=Muted,fontSize=22.sp)}
+                if(moSanPham)p.products.forEach{sp->
+                    Column(Modifier.fillMaxWidth().border(1.dp,Line,RoundedCornerShape(8.dp)).padding(horizontal=10.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(sp.name,fontWeight=FontWeight.SemiBold,fontSize=14.sp);Small(sp.code)
+                        Row(Modifier.fillMaxWidth()){Spacer(Modifier.width(90.dp));Text("Đã làm",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f));Text("Đã xuất",fontSize=13.sp,color=Muted,textAlign=TextAlign.End,modifier=Modifier.weight(1f))}
+                        sp.dong().forEach{(loai,v)->Row(Modifier.fillMaxWidth()){Text(loai,fontSize=13.sp,modifier=Modifier.width(90.dp));Text(if(moi)"${v.executed}/${v.planned}" else "—",fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Blue,textAlign=TextAlign.End,modifier=Modifier.weight(1f));Text(if(moi)"${v.exported}/${v.planned}" else "—",fontSize=13.sp,fontWeight=FontWeight.SemiBold,color=Green,textAlign=TextAlign.End,modifier=Modifier.weight(1f))}}
+                    }
+                }
+            }
         }
         if(camera&&m.b4ScanAllowed)key(generation){NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={raw->if(camera && generation==m.b4Generation && m.b4ScanAllowed){camera=false;m.resolveB4(raw,generation)}})}
         else Panel{Column(Modifier.fillMaxWidth().heightIn(min=150.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text("▣",fontSize=70.sp,color=Blue);Heading(if(m.b4ScanAllowed)"Sẵn sàng quét QR" else if(p==null)"Chọn kế hoạch trước khi quét" else "Chờ kiểm tra dữ liệu");Small("Sử dụng đầu đọc POS hoặc nút QUÉT QR để dùng camera.")}}
@@ -202,12 +239,24 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 @Composable private fun ExportReview(m:AppModel){
     val s=m.b4
     val i=s.item?:return
-    Frame(m,"Xác nhận xuất kho",footer={Primary("XÁC NHẬN XUẤT KHO",m.b4ConfirmAllowed,true,m::confirmB4);Secondary("Hủy và quét lại",!m.busy&&m.pending==null,m::cancelB4Review)}){
+    val lech=i.lengthMismatch
+    val chenh=kotlin.math.abs(i.chenhLechM)
+    var hoiLech by remember{mutableStateOf(false)}
+    Frame(m,"Xác nhận xuất kho",footer={
+        if(lech)Button(onClick={hoiLech=true},enabled=m.b4ConfirmAllowed,modifier=Modifier.fillMaxWidth().heightIn(min=52.dp),shape=RoundedCornerShape(8.dp),colors=ButtonDefaults.buttonColors(containerColor=Orange)){Text("XUẤT THEO CHIỀU DÀI THỰC TẾ",fontWeight=FontWeight.SemiBold,textAlign=TextAlign.Center)}
+        else Primary("XÁC NHẬN XUẤT KHO",m.b4ConfirmAllowed,true){m.confirmB4()}
+        Secondary("Hủy và quét lại",!m.busy&&m.pending==null,m::cancelB4Review)
+    }){
         Panel{Small("Kế hoạch xuất");Heading(i.planCode);Small(i.customer)}
-        Text("Hợp lệ – Chờ xuất",color=Green,fontWeight=FontWeight.SemiBold)
+        if(lech)Text("Lệch kế hoạch – Cần xác nhận",color=Orange,fontWeight=FontWeight.SemiBold)
+        else Text("Hợp lệ – Chờ xuất",color=Green,fontWeight=FontWeight.SemiBold)
         Panel{
             Heading(if(i.kind=="chan")"XUẤT CHẴN" else "XUẤT LẺ");HorizontalDivider();Small("Mã vật tư");Heading(i.productCode);Text(i.productName)
-            Column(Modifier.fillMaxWidth().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Chiều dài xuất");Text("${fmt(i.lengthM)} m",fontSize=36.sp,fontWeight=FontWeight.Bold,color=Blue)}
+            Column(Modifier.fillMaxWidth().padding(6.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Chiều dài xuất (thực tế)");Text("${fmt(i.lengthM)} m",fontSize=36.sp,fontWeight=FontWeight.Bold,color=Blue)}
+            if(lech)Row(Modifier.fillMaxWidth().background(Color(0xFFFFF4E5),RoundedCornerShape(8.dp)).border(1.dp,Color(0xFFF5C27A),RoundedCornerShape(8.dp)).padding(10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text("Kế hoạch",fontSize=13.sp,color=Brown);Text("${fmt(i.plannedLengthM)} m",fontSize=18.sp,fontWeight=FontWeight.Bold,color=Brown)}
+                Column(Modifier.weight(1f),horizontalAlignment=Alignment.CenterHorizontally){Text("Chênh lệch",fontSize=13.sp,color=Brown);Text((if(i.chenhLechM>0)"+" else "−")+"${fmt(chenh)} m",fontSize=18.sp,fontWeight=FontWeight.Bold,color=Brown)}
+            }
             if(i.startMarker!=null&&i.endMarker!=null)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Column(Modifier.weight(1f).background(Bg).padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Số đầu");Heading(i.startMarker.toString())};Column(Modifier.weight(1f).background(Bg).padding(8.dp),horizontalAlignment=Alignment.CenterHorizontally){Small("Số cuối");Heading(i.endMarker.toString())}}
         }
         Collapsible("Chi tiết"){
@@ -215,4 +264,9 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
         }
         Small("Tạm khóa quét kiện tiếp theo.")
     }
+    // Hộp hỏi là cửa sổ riêng, không qua dispatchKeyEvent: chặn mọi phím cứng (trừ Back) để đầu đọc POS/bàn phím không tự chọn "Có".
+    if(hoiLech)AlertDialog(onDismissRequest={hoiLech=false},modifier=Modifier.onPreviewKeyEvent{it.key!=Key.Back},title={Heading("Chiều dài khác kế hoạch")},
+        text={Text("Kế hoạch ${fmt(i.plannedLengthM)} m, thực tế ${fmt(i.lengthM)} m (${if(i.chenhLechM<0)"thiếu" else "dư"} ${fmt(chenh)} m). Vẫn xuất kho theo ${fmt(i.lengthM)} m?")},
+        confirmButton={TextButton(onClick={hoiLech=false;m.confirmB4(true)},enabled=m.b4ConfirmAllowed){Text("Có, xuất kho",color=Orange,fontWeight=FontWeight.SemiBold)}},
+        dismissButton={TextButton(onClick={hoiLech=false}){Text("Không",fontWeight=FontWeight.SemiBold)}})
 }

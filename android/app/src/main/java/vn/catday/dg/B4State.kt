@@ -1,10 +1,20 @@
 package vn.catday.dg
 
-data class PlanSummary(val id:Long,val code:String,val customer:String,val executed:Int,val exported:Int,val pending:Int) {
-    init { require(id>0 && executed>=0 && exported>=0 && pending>=0 && executed.toLong()==exported.toLong()+pending) }
+/** Một loại kiện của một sản phẩm: số theo kế hoạch, đã làm (đã cắt/lấy), đã xuất. */
+data class TienDoLoai(val planned:Int,val executed:Int,val exported:Int)
+data class TienDoSanPham(val code:String,val name:String,val whole:TienDoLoai,val cut:TienDoLoai) {
+    /** Các dòng cần hiện, theo thứ tự lấy nguyên rồi cắt lẻ; bỏ loại không có kế hoạch và chưa làm. */
+    fun dong()=listOf("Lấy nguyên" to whole,"Cắt lẻ" to cut).filter{it.second.planned>0 || it.second.executed>0}
+}
+data class PlanSummary(val id:Long,val code:String,val customer:String,val executed:Int,val exported:Int,val pending:Int,val planned:Int=0,val products:List<TienDoSanPham> = emptyList()) {
+    init { require(id>0 && executed>=0 && exported>=0 && pending>=0 && planned>=0 && executed.toLong()==exported.toLong()+pending) }
 }
 data class ExportItem(val kind:String,val historyId:Long,val planId:Long,val planCode:String,val customer:String,val productCode:String,val productName:String,val lengthM:Long,val startMarker:Long?,val endMarker:Long?,val sourceCode:String,val performedBy:String,val performedAt:String,val exported:Boolean,val exportedBy:String,val exportedAt:String,val revision:Long=0,val plannedLengthM:Long=lengthM,val lengthMismatch:Boolean=false) {
     init { require(kind in setOf("chan","le") && historyId>0 && planId>0 && lengthM>0 && (startMarker==null)==(endMarker==null)) }
+    /** Chiều dài thực tế trừ kế hoạch (âm = thiếu). */
+    val chenhLechM get()=lengthM-plannedLengthM
+    /** Giá trị gửi cho length_diff_acknowledged; null = kiện lệch chưa được người dùng chọn "Có", không được gửi. */
+    fun xacNhanLechGuiDi(dongY:Boolean):Boolean?=if(!lengthMismatch)false else if(dongY)true else null
 }
 enum class B4Phase { SELECT_PLAN, READY, RESOLVING, REVIEW, SAVING, RECOVERY }
 data class B4State(val plan:PlanSummary?=null,val item:ExportItem?=null,val snapshot:String?=null,val rawQr:String="",val phase:B4Phase=B4Phase.SELECT_PLAN,val summaryFresh:Boolean=false) {
