@@ -329,6 +329,34 @@ lỗi theo khuôn `B3Exception`; thân JSON có khóa lạ hoặc sai kiểu →
 chỉ `KiemKeKhoChiTiet` đổi. Đối chiếu trên bản sao `real-b4-test - Copy.db` đã áp hai migration: ghi qua API, rồi script khớp dòng theo đúng cách
 `PhanLoaiTrucTiep` của C# (theo cột ID, `KhoaLotUngVien`/`TimNhomChan`) và kiểm tra không khóa nào trùng khóa C# sinh cho dòng "không ai quét".
 
+### 7.6. Đợt 6 — giao diện kiểm kê trên Android (bổ sung 22/12, anh duyệt 22/12)
+
+Làm đúng mô phỏng kiểm kê bản 6 đã duyệt (màn 1, 2, 3, 5, 6, 8, 9, 10, 12; canvas `6d84c1c1-4070-4ea3-8acb-f3ec914c442e`), gọi API mục 7.5.
+Không thêm màn, nút hay chữ ngoài mô phỏng. Bản thiết kế gửi anh: `/mnt/project-files/catday-specs/dot-6-kiem-ke-android-thiet-ke.md`.
+
+**Màn.** 1–2 màn chính: sau đăng nhập và mỗi lần về màn chính gọi `GET /trang-thai`; cờ bật + có đợt → thẻ cam "Kho đang kiểm kê",
+"Đợt … · bắt đầu HH:mm. Các chức năng lập kế hoạch, cắt dây và xuất kho tạm ẩn cho đến khi C# tắt kiểm kê."; ẩn ba ô nghiệp vụ; ô "Kiểm kê kho"
+("Quét tem, ghi số thực tế") khi `co_quyen`. Gọi trạng thái lỗi → giữ màn chính như hiện nay, báo lỗi đỏ (anh chốt 22/12).
+3 quét: ô "Quét từng tem" (mặc định tích; mô tả "Mỗi tem quét được tính là 1 cuộn chẵn" / "Quét 1 tem đại diện rồi nhập số cuộn đếm được"),
+"Người quét: … · Bạn đã quét N tem, M dòng", "Sẵn sàng quét QR", nút "DÒNG TÔI ĐÃ QUÉT (M)", "Dùng camera dự phòng"; đầu đọc POS như B3.
+5, 6, 10, 12, 8, 9: như mô phỏng (chữ, ô, nút, thẻ đỏ lỗi nhập, hộp Có/Không). Thông báo nổi ba màu: xanh `#146C43` 1,5 s, cam `#B45309` 3 s, đỏ `#B42318` 3 s;
+lưu thành công ở màn 5/6/10/12 → về màn 3, thông báo vẫn nổi; lỗi → giữ màn và số đã nhập. Đợt đóng (`KIEM_KE_DOT_DONG`) → đỏ rồi về màn chính.
+
+**Quyết định của tôi (anh duyệt cùng bản thiết kế).** Bấm dòng màn 8: cuộn chẵn, kiện lấy nguyên → màn 9 (Xoá KK); cuộn lẻ, đoạn chờ xuất,
+cuộn lẻ mới, chưa định danh → mở lại màn 5/6/12 bằng `POST /quet` với QR của dòng (không ghi gì với các loại này), không có nút xoá.
+Mất phản hồi: không tự gửi lại; đỏ "Chưa biết đã lưu hay chưa. Quét lại tem để kiểm tra."; màn 10 giữ `ma_lan` tới khi lưu được. Giờ UTC → giờ máy.
+
+**Sửa máy chủ (mục 7.5).** `/trang-thai` cho mọi người đăng nhập, thêm `co_quyen` (ghi vẫn 403); `NGUOI_KHAC_DA_QUET` thêm `thoi_gian`;
+`doi_tuong`/`dong` chờ xuất thêm `ke_hoach`, `xuat_boi`, `xuat_luc`; nhập số lượng nhận 0. Thêm `ma_cuon` (cuộn lẻ), `quy_cach` (kiện lấy nguyên),
+`cua_toi.so_lan_nhap`; chờ xuất lẻ lưu thêm mốc đã nhập (`SoDauThucTe`, `SoCuoiThucTe`) để màn 6/8 hiện lại "Mốc 500 → 220", C# vẫn chỉ so `ChieuDaiThucTe`.
+Mỗi lần nhập số lượng trong `GhiChu` thêm khóa `Qr` (tem đại diện) để màn 9 hiện "Lúc 12:00 · tem …"; C# không đọc `GhiChu`.
+
+**Mã nguồn.** File mới (anh cho phép 22/12): `android/app/src/main/java/vn/catday/dg/KiemKeState.kt` (tính ô, kiểm lỗi, đọc phản hồi, dựng chữ),
+`android/app/src/test/java/vn/catday/dg/KiemKeStateTest.kt`. Sửa: `AppModel.kt`, `MainActivity.kt`, `KiemKeService.php`, `KiemKeTest.php`.
+
+**Kiểm thử.** JVM: tính ô theo đúng ví dụ mô phỏng (1000 → 1750 Thuận, sửa cuối 1700 → đầu 950; đổi Nghịch → cuối 250; dài 0, âm, chữ → lỗi),
+đọc phản hồi (thiếu trường → lỗi), đổi giờ. PHP cho các sửa máy chủ. Build APK + toàn bộ test JVM. Chưa thử được trên POS, đầu đọc, camera thật.
+
 ## 8. Kiểm thử
 
 Test viết trước (TDD), chạy PHPUnit trên SQLite `:memory:` theo `phpunit.xml` và các helper schema có sẵn trong `tests/Support`.

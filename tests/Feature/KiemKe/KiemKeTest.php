@@ -49,7 +49,7 @@ final class KiemKeTest extends B4TestCase
     public function test_khong_vai_tro_bi_cam(): void
     {
         DB::delete('DELETE FROM user_roles WHERE user_id=?', [F::ID]);
-        $this->getJson('/api/kiem-ke/trang-thai')->assertStatus(403)->assertJsonPath('error_code', 'KIEM_KE_FORBIDDEN');
+        $this->getJson('/api/kiem-ke/dong-cua-toi')->assertStatus(403)->assertJsonPath('error_code', 'KIEM_KE_FORBIDDEN');
         $this->quet('B4_LOT_A')->assertStatus(403)->assertJsonPath('error_code', 'KIEM_KE_FORBIDDEN');
         $this->nguoi(900003); // Worker_WH được kiểm kê
         $this->getJson('/api/kiem-ke/trang-thai')->assertOk();
@@ -226,8 +226,7 @@ final class KiemKeTest extends B4TestCase
         $g = json_decode($r['GhiChu'], true);
         $this->assertSame([self::LAN1, 300, 900001, 'b4_qa_wh1'], [$g[0]['MaLan'], $g[0]['SoLuong'], $g[0]['NguoiKiemKe_ID'], $g[0]['NguoiKiemKe']]);
         $this->assertCount(3, $g);
-        $this->assertMatchesRegularExpression('/^\[\{"MaLan":"11111111-1111-4111-8111-111111111111","SoLuong":300,"NguoiKiemKe_ID":900001,"NguoiKiemKe":"b4_qa_wh1","ThoiGian":"[0-9T:.\-]+Z"\},/', $r['GhiChu']);
-        $this->soLuong('cuontp;B4TEST;500;X', 0, '44444444-4444-4444-8444-444444444444')->assertStatus(422);
+        $this->assertMatchesRegularExpression('/^\[\{"MaLan":"11111111-1111-4111-8111-111111111111","SoLuong":300,"NguoiKiemKe_ID":900001,"NguoiKiemKe":"b4_qa_wh1","ThoiGian":"[0-9T:.\-]+Z","Qr":"cuontp;B4TEST;500;X"\},/', $r['GhiChu']);
         $this->soLuong('cuontp;B4TEST;500;X', 2147483647, '44444444-4444-4444-8444-444444444444')->assertStatus(422)->assertJsonPath('error_code', 'KIEM_KE_SO_SAI');
         $this->soLuong('B4_LOT_A', 1, '44444444-4444-4444-8444-444444444444')->assertStatus(409)->assertJsonPath('error_code', 'KIEM_KE_LOAI_DOI');
     }
@@ -274,11 +273,11 @@ final class KiemKeTest extends B4TestCase
         $this->assertSame([], $this->dong());
     }
 
-    public function test_luu_cho_xuat_le_chi_chieu_dai(): void
+    public function test_luu_cho_xuat_le_chieu_dai_va_moc(): void
     {
         $this->le('cho-xuat-le', F::PART_QR, 300, 100, 200)->assertOk()->assertJsonPath('dong.loai', 'CHO_XUAT_LE');
         $r = $this->dong()[0];
-        $this->assertSame(['CXL:900001', 900001, 200, null, null, null], [$r['KhoaDoiTuong'], $r['LichSuCat_ID'], $r['ChieuDaiThucTe'], $r['SoDauThucTe'], $r['SoCuoiThucTe'], $r['SoLuongThucTe']]);
+        $this->assertSame(['CXL:900001', 900001, 200, 300, 100, null], [$r['KhoaDoiTuong'], $r['LichSuCat_ID'], $r['ChieuDaiThucTe'], $r['SoDauThucTe'], $r['SoCuoiThucTe'], $r['SoLuongThucTe']]);
         $this->le('cho-xuat-le', 'B4_LOT_A', 300, 100, 200)->assertStatus(409)->assertJsonPath('error_code', 'KIEM_KE_LOAI_DOI');
         DB::update("UPDATE LichSuCat SET FlgXuatKho=1,NguoiXacNhanXuat='qa',ThoiGianXuatKho='2026-12-21T00:00:00Z' WHERE id=900002");
         $this->le('cho-xuat-le', F::LAST_QR, 200, 0, 200)->assertStatus(409)->assertJsonPath('error_code', 'KIEM_KE_LOAI_DOI');
@@ -449,5 +448,58 @@ final class KiemKeTest extends B4TestCase
         DB::delete('DELETE FROM DanhSachMaSP WHERE id=900001');
         $this->le('cuon-le-moi', 'ZZZ', 0, 250, 250, ['san_pham_id' => 900001])->assertStatus(422)->assertJsonPath('error_code', 'KIEM_KE_SAN_PHAM_SAI');
         $this->assertSame([], $this->dong());
+    }
+
+    // ── Đợt 6: máy chủ trả đủ dữ liệu cho giao diện đã duyệt ──
+
+    public function test_trang_thai_khong_vai_tro(): void
+    {
+        DB::delete('DELETE FROM user_roles WHERE user_id=?', [F::ID]);
+        $this->getJson('/api/kiem-ke/trang-thai')->assertOk()->assertJsonPath('co_kiem_ke', true)->assertJsonPath('co_quyen', false)
+            ->assertJsonPath('dot.ma_dot', 'KK-2026-12-22')->assertJsonPath('cua_toi', null);
+        $this->quet('B4_LOT_A')->assertStatus(403);
+        $this->nguoi(900002);
+        $this->getJson('/api/kiem-ke/trang-thai')->assertOk()->assertJsonPath('co_quyen', true);
+    }
+
+    public function test_nguoi_khac_co_gio(): void
+    {
+        $this->quet('cuontp;B4TEST;500;T1')->assertOk();
+        $gio = $this->temCua($this->dong()[0])[0]['ThoiGian'];
+        $this->nguoi(900002);
+        $this->quet('cuontp;B4TEST;500;T1')->assertOk()->assertJsonPath('ket_qua', 'NGUOI_KHAC_DA_QUET')->assertJsonPath('nguoi', 'b4_qa_wh1')->assertJsonPath('thoi_gian', $gio);
+        $this->le('cuon-le', 'B4_LOT_A', 0, 300, 300)->assertOk();
+        $gio = $this->dong()[1]['ThoiGianKiemKe'];
+        $this->nguoi(F::ID);
+        $this->le('cuon-le', 'B4_LOT_A', 0, 200, 200)->assertOk()->assertJsonPath('ket_qua', 'NGUOI_KHAC_DA_QUET')->assertJsonPath('thoi_gian', $gio);
+    }
+
+    public function test_cho_xuat_co_ke_hoach_va_xuat(): void
+    {
+        $this->quet(F::PART_QR)->assertOk()->assertJsonPath('doi_tuong.ke_hoach', 'B4_QA_01')->assertJsonPath('doi_tuong.xuat_boi', null);
+        $this->quet(F::WHOLE_QR)->assertOk()->assertJsonPath('dong.ke_hoach', 'B4_QA_01');
+        DB::update("UPDATE LichSuCat SET FlgXuatKho=1,NguoiXacNhanXuat='qa',ThoiGianXuatKho='2026-12-21T00:00:00Z' WHERE id=900002");
+        $this->quet(F::LAST_QR)->assertOk()->assertJsonPath('muc', 'canh')->assertJsonPath('doi_tuong.xuat_boi', 'qa')
+            ->assertJsonPath('doi_tuong.xuat_luc', '2026-12-21T00:00:00Z')->assertJsonPath('dong.ke_hoach', 'B4_QA_01');
+        $this->quet('B4_LOT_A')->assertOk()->assertJsonPath('doi_tuong.ke_hoach', null);
+    }
+
+    public function test_nhap_so_luong_nhan_0(): void
+    {
+        $this->soLuong('cuontp;B4TEST;500;X', 0, self::LAN1)->assertOk()->assertJsonPath('dong.so_luong_thuc_te', 0);
+        $this->assertSame([0, 'DA_KIEM'], [$this->dong()[0]['SoLuongThucTe'], $this->dong()[0]['TrangThaiKiemDem']]);
+    }
+
+    public function test_dong_du_cho_giao_dien(): void
+    {
+        $this->quet('B4_LOT_A')->assertOk()->assertJsonPath('doi_tuong.ma_cuon', 'B4_LOT_A');
+        $this->le('cuon-le', 'B4_LOT_A', 0, 300, 300)->assertOk()->assertJsonPath('dong.ma_cuon', 'B4_LOT_A');
+        $this->quet(F::WHOLE_QR)->assertOk()->assertJsonPath('doi_tuong.quy_cach', 500)->assertJsonPath('dong.quy_cach', 500)->assertJsonPath('dong.ma_cuon', null);
+        // Màn 8 hiện "Mốc 500 → 220 · giảm" nên chờ xuất lẻ lưu cả mốc đã nhập (C# chỉ đọc ChieuDaiThucTe).
+        $this->le('cho-xuat-le', F::PART_QR, 500, 220, 280)->assertOk()->assertJsonPath('dong.so_dau', 500)->assertJsonPath('dong.so_cuoi', 220)->assertJsonPath('dong.chieu_dai', 280);
+        $this->soLuong('cuontp;B4TEST;500;X', 3, self::LAN1)->assertOk()->assertJsonPath('dong.cua_toi.so_lan_nhap', 1);
+        $id = $this->soLuong('cuontp;B4TEST;500;Y', 2, self::LAN2)->assertOk()->assertJsonPath('dong.cua_toi.so_lan_nhap', 2)->json('dong.id');
+        // Màn 9: "Lúc 12:00 · tem cuontp;…" — mỗi lần nhập giữ tem đại diện đã quét.
+        $this->getJson('/api/kiem-ke/dong/' . $id)->assertOk()->assertJsonPath('lan_nhap.0.qr', 'cuontp;B4TEST;500;X')->assertJsonPath('lan_nhap.1.qr', 'cuontp;B4TEST;500;Y');
     }
 }

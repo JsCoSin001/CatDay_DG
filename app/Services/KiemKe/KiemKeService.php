@@ -44,18 +44,19 @@ final class KiemKeService
         });
     }
 
+    /** Mọi người đăng nhập xem được (Android ẩn ba ô nghiệp vụ khi cờ bật); số của tôi chỉ khi có quyền kiểm kê. */
     public function trangThai(int $userId): array
     {
-        $this->nguoi($userId);
+        $coQuyen = $this->repo->nguoiKiemKe($userId) !== null;
         $dot = $this->repo->coBat() ? $this->repo->dotDangKiem() : null;
         $soDong = 0; $soLan = 0;
-        if ($dot) foreach ($this->repo->dongCuaDot((int) $dot['id']) as $r) {
+        if ($dot && $coQuyen) foreach ($this->repo->dongCuaDot((int) $dot['id']) as $r) {
             $n = $this->cuaToi($r, $userId);
             if ($n) { $soDong++; $soLan += $n; }
         }
-        return ['co_kiem_ke' => $dot !== null,
+        return ['co_kiem_ke' => $dot !== null, 'co_quyen' => $coQuyen,
             'dot' => $dot ? ['id' => (int) $dot['id'], 'ma_dot' => $dot['MaDot'], 'bat_dau' => $dot['ThoiGianBatDau']] : null,
-            'cua_toi' => ['so_dong' => $soDong, 'so_lan' => $soLan]];
+            'cua_toi' => $coQuyen ? ['so_dong' => $soDong, 'so_lan' => $soLan] : null];
     }
 
     // ── Đọc JSON của dòng ──
@@ -72,7 +73,7 @@ final class KiemKeService
         return $a;
     }
 
-    /** GhiChu của nhóm chẵn nhập số lượng: mảng lần nhập {MaLan, SoLuong, NguoiKiemKe_ID, NguoiKiemKe, ThoiGian}. */
+    /** GhiChu của nhóm chẵn nhập số lượng: mảng lần nhập {MaLan, SoLuong, NguoiKiemKe_ID, NguoiKiemKe, ThoiGian, Qr (tem đại diện, từ đợt 6)}. */
     private static function lanNhap(array $r): array
     {
         if ($r['GhiChu'] === null || $r['GhiChu'] === '') return [];
@@ -120,7 +121,7 @@ final class KiemKeService
         // 1. Đoạn chờ xuất lẻ: tem xuat;v1;le phải khớp 6 trường với lịch sử cắt.
         if (strcasecmp(trim(explode(';', $qr)[0]), 'xuat') === 0) {
             try { $p = $this->codec->parse($qr); } catch (B3Exception) { return self::khongThay($qr); }
-            $r = $this->repo->rows('SELECT ls.id, ls.ChieuDaiCat, ls.SoDauCat, ls.SoCuoiCat, ls.FlgXuatKho, ls.TonCuonLe_ID, sp.id sp_id, sp.Ma, k.MaKeHoach,
+            $r = $this->repo->rows('SELECT ls.id, ls.ChieuDaiCat, ls.SoDauCat, ls.SoCuoiCat, ls.FlgXuatKho, ls.NguoiXacNhanXuat, ls.ThoiGianXuatKho, ls.TonCuonLe_ID, sp.id sp_id, sp.Ma, k.MaKeHoach,
                     ' . TonKhoCoDau::GIA_TRI_HIEU_LUC_CAT_SQL . ' hieu_luc
                 FROM LichSuCat ls LEFT JOIN TonCuonLe cl ON cl.id=ls.TonCuonLe_ID LEFT JOIN TTThanhPham tp ON tp.id=cl.TTThanhPham_ID
                 LEFT JOIN DanhSachMaSP sp ON sp.id=tp.DanhSachSP_ID LEFT JOIN KeHoachCatChiTiet d ON d.id=ls.KeHoachCatChiTiet_ID
@@ -132,6 +133,7 @@ final class KiemKeService
                 self::loi('KIEM_KE_TEM_LECH', 'Thông tin trên tem không khớp lịch sử cắt. Kiểm tra và thay tem.');
             return ['loai' => 'CHO_XUAT_LE', 'khoa' => 'CXL:' . $r['id'], 'cot' => ['LichSuCat_ID' => (int) $r['id']],
                 'san_pham' => $this->sanPham($r['sp_id'] === null ? null : (int) $r['sp_id']), 'da_xuat' => (int) $r['FlgXuatKho'] === 1,
+                'ke_hoach' => $r['MaKeHoach'], 'xuat_boi' => $r['NguoiXacNhanXuat'], 'xuat_luc' => $r['ThoiGianXuatKho'],
                 'he_thong' => ['so_dau' => (int) $r['SoDauCat'], 'so_cuoi' => (int) $r['SoCuoiCat'],
                     'chieu_dai' => $r['hieu_luc'] === null ? (int) $r['ChieuDaiCat'] : (int) $r['hieu_luc']]];
         }
@@ -146,16 +148,17 @@ final class KiemKeService
         if (($su['TrangThai'] ?? null) === 'DA_CHUYEN_LE')
             self::loi('KIEM_KE_CHUYEN_LE_THIEU_LIEN_KET', 'Cuộn này đã chuyển lẻ nhưng không tìm thấy cuộn lẻ tương ứng. Cần kiểm tra trên máy tính.');
         if (($su['TrangThai'] ?? null) === 'DA_LAY_NGUYEN') {
-            $r = $this->repo->rows('SELECT ls.id, ls.SoLuong, ls.FlgXuatKho, cd.ChieuDai_1cuon, tp.DanhSachSP_ID, ' . TonKhoCoDau::GIA_TRI_HIEU_LUC_LAY_CUON_SQL . ' hieu_luc
-                FROM LichSuLayCuon ls LEFT JOIN TTCuonDay cd ON cd.id=ls.TTCuonDay_ID LEFT JOIN TTNhapKhoTP nk ON nk.id=cd.ThongTinNhapKho_ID
+            $r = $this->repo->rows('SELECT ls.id, ls.SoLuong, ls.FlgXuatKho, ls.NguoiXacNhanXuat, ls.ThoiGianXuatKho, k.MaKeHoach, cd.ChieuDai_1cuon, tp.DanhSachSP_ID, ' . TonKhoCoDau::GIA_TRI_HIEU_LUC_LAY_CUON_SQL . ' hieu_luc
+                FROM LichSuLayCuon ls LEFT JOIN KeHoachHang h ON h.id=ls.KeHoachHang_ID LEFT JOIN KeHoach k ON k.id=h.KeHoach_ID LEFT JOIN TTCuonDay cd ON cd.id=ls.TTCuonDay_ID LEFT JOIN TTNhapKhoTP nk ON nk.id=cd.ThongTinNhapKho_ID
                 LEFT JOIN TTThanhPham tp ON tp.id=nk.TTThanhPham_ID WHERE ls.id=?', [(int) $su['LichSuLayCuon_ID']])[0] ?? null;
             if (!$r) return self::khongThay($qr);
             // Như C#: hiệu lực (mét) đổi về kiện theo quy cách; không có hiệu lực thì số kiện của lịch sử.
             $qc = (int) ($r['ChieuDai_1cuon'] ?? 0);
             $kien = $r['hieu_luc'] === null ? (int) $r['SoLuong'] : ($qc > 0 ? intdiv((int) $r['hieu_luc'], $qc) : 0);
             return ['loai' => 'CHO_XUAT_CHAN', 'khoa' => 'CXC:' . $r['id'], 'cot' => ['LichSuLayCuon_ID' => (int) $r['id']],
-                'san_pham' => $this->sanPham($r['DanhSachSP_ID'] === null ? null : (int) $r['DanhSachSP_ID']),
-                'da_xuat' => (int) $r['FlgXuatKho'] === 1, 'he_thong' => ['so_luong' => $kien]];
+                'san_pham' => $this->sanPham($r['DanhSachSP_ID'] === null ? null : (int) $r['DanhSachSP_ID']), 'quy_cach' => $qc,
+                'da_xuat' => (int) $r['FlgXuatKho'] === 1, 'ke_hoach' => $r['MaKeHoach'], 'xuat_boi' => $r['NguoiXacNhanXuat'], 'xuat_luc' => $r['ThoiGianXuatKho'],
+                'he_thong' => ['so_luong' => $kien]];
         }
         // 4–5. Nhóm cuộn chẵn: tem cuontp (mã = khóa Lot, đúng quy cách) hoặc mã Bin thuần.
         if (str_contains($qr, ';')) {
@@ -190,7 +193,8 @@ final class KiemKeService
     private static function doiTuong(array $d): array
     {
         return ['loai' => $d['loai'], 'khoa' => $d['khoa'], 'san_pham' => $d['san_pham'], 'lot' => $d['lot'] ?? null,
-            'quy_cach' => $d['quy_cach'] ?? null, 'da_xuat' => $d['da_xuat'], 'he_thong' => $d['he_thong']];
+            'quy_cach' => $d['quy_cach'] ?? null, 'ma_cuon' => $d['ma_cuon'] ?? null, 'da_xuat' => $d['da_xuat'], 'ke_hoach' => $d['ke_hoach'] ?? null,
+            'xuat_boi' => $d['xuat_boi'] ?? null, 'xuat_luc' => $d['xuat_luc'] ?? null, 'he_thong' => $d['he_thong']];
     }
 
     // ── Trình bày một dòng ──
@@ -200,30 +204,37 @@ final class KiemKeService
         $tem = self::tem($r); $lan = self::lanNhap($r);
         $temToi = array_values(array_filter($tem, fn($e) => self::cuaMinh($e, $userId)));
         $lanToi = array_values(array_filter($lan, fn($e) => self::cuaMinh($e, $userId)));
-        $daXuat = false;
-        if ($r['LichSuLayCuon_ID'] !== null) $daXuat = (int) ($this->repo->rows('SELECT FlgXuatKho FROM LichSuLayCuon WHERE id=?', [$r['LichSuLayCuon_ID']])[0]['FlgXuatKho'] ?? 0) === 1;
-        if ($r['LichSuCat_ID'] !== null) $daXuat = (int) ($this->repo->rows('SELECT FlgXuatKho FROM LichSuCat WHERE id=?', [$r['LichSuCat_ID']])[0]['FlgXuatKho'] ?? 0) === 1;
-        $spId = $r['DanhSachSP_ID'];
-        if ($spId === null && $r['TonCuonLe_ID'] !== null) $spId = $this->repo->rows('SELECT tp.DanhSachSP_ID FROM TonCuonLe cl JOIN TTThanhPham tp ON tp.id=cl.TTThanhPham_ID WHERE cl.id=?', [$r['TonCuonLe_ID']])[0]['DanhSachSP_ID'] ?? null;
+        $ls = null;
+        if ($r['LichSuLayCuon_ID'] !== null) $ls = $this->repo->rows('SELECT ls.FlgXuatKho, k.MaKeHoach, cd.ChieuDai_1cuon FROM LichSuLayCuon ls LEFT JOIN KeHoachHang h ON h.id=ls.KeHoachHang_ID
+            LEFT JOIN KeHoach k ON k.id=h.KeHoach_ID LEFT JOIN TTCuonDay cd ON cd.id=ls.TTCuonDay_ID WHERE ls.id=?', [$r['LichSuLayCuon_ID']])[0] ?? null;
+        if ($r['LichSuCat_ID'] !== null) $ls = $this->repo->rows('SELECT ls.FlgXuatKho, k.MaKeHoach FROM LichSuCat ls LEFT JOIN KeHoachCatChiTiet d ON d.id=ls.KeHoachCatChiTiet_ID
+            LEFT JOIN KeHoachCatNhom n ON n.id=d.KeHoachCatNhom_ID LEFT JOIN KeHoachHang h ON h.id=n.KeHoachHang_ID LEFT JOIN KeHoach k ON k.id=h.KeHoach_ID WHERE ls.id=?', [$r['LichSuCat_ID']])[0] ?? null;
+        $daXuat = (int) ($ls['FlgXuatKho'] ?? 0) === 1;
+        $spId = $r['DanhSachSP_ID']; $maCuon = null;
+        if ($r['TonCuonLe_ID'] !== null) {
+            $cl = $this->repo->rows('SELECT cl.MaCuon, tp.DanhSachSP_ID FROM TonCuonLe cl LEFT JOIN TTThanhPham tp ON tp.id=cl.TTThanhPham_ID WHERE cl.id=?', [$r['TonCuonLe_ID']])[0] ?? null;
+            $maCuon = $cl['MaCuon'] ?? null;
+            $spId ??= $cl['DanhSachSP_ID'] ?? null;
+        }
         $ganNhat = self::nguoiGanNhat($temToi, $lanToi);
         return ['id' => (int) $r['id'], 'loai' => $r['LoaiDoiTuong'], 'khoa' => $r['KhoaDoiTuong'],
-            'san_pham' => $this->sanPham($spId === null ? null : (int) $spId), 'lot' => $r['Lot'], 'quy_cach' => $r['QuyCach'],
+            'san_pham' => $this->sanPham($spId === null ? null : (int) $spId), 'lot' => $r['Lot'], 'quy_cach' => $r['QuyCach'] ?? (isset($ls['ChieuDai_1cuon']) ? (int) $ls['ChieuDai_1cuon'] : null), 'ma_cuon' => $maCuon,
             'che_do' => $r['LoaiDoiTuong'] !== 'CUON_CHAN' ? null : ($lan ? 'SO_LUONG' : 'TUNG_TEM'),
             'so_luong_thuc_te' => $r['SoLuongThucTe'], 'so_dau' => $r['SoDauThucTe'], 'so_cuoi' => $r['SoCuoiThucTe'], 'chieu_dai' => $r['ChieuDaiThucTe'],
             'bat_thuong' => $r['LoaiDoiTuong'] === 'CHUA_DINH_DANH' || ($r['LoaiDoiTuong'] === 'CUON_LE' && $r['TonCuonLe_ID'] === null) || $daXuat,
-            'da_xuat' => $daXuat, 'qr' => $tem[0]['Qr'] ?? null,
-            'cua_toi' => ['so_tem' => count($temToi), 'so_luong' => array_sum(array_column($lanToi, 'SoLuong')), 'thoi_gian' => $ganNhat['ThoiGianKiemKe']]];
+            'da_xuat' => $daXuat, 'ke_hoach' => $ls['MaKeHoach'] ?? null, 'qr' => $tem[0]['Qr'] ?? null,
+            'cua_toi' => ['so_tem' => count($temToi), 'so_luong' => array_sum(array_column($lanToi, 'SoLuong')), 'so_lan_nhap' => count($lanToi), 'thoi_gian' => $ganNhat['ThoiGianKiemKe']]];
     }
 
-    private static function nguoiKhac(string $ten): array
-    { return ['ket_qua' => 'NGUOI_KHAC_DA_QUET', 'muc' => 'canh', 'thong_bao' => 'Cuộn này đã được ' . $ten . ' quét.', 'nguoi' => $ten]; }
+    private static function nguoiKhac(string $ten, ?string $gio): array
+    { return ['ket_qua' => 'NGUOI_KHAC_DA_QUET', 'muc' => 'canh', 'thong_bao' => 'Cuộn này đã được ' . $ten . ' quét.', 'nguoi' => $ten, 'thoi_gian' => $gio]; }
 
     /** Dòng đã có QR này ở khóa khác (KK-04) thì không ghi thêm dòng thứ hai cho cùng tem. */
     private function kiemQr(array $c, string $qr, array $d): ?array
     {
         $dong = $this->repo->dongTheoQr($c['dot'], $qr);
         if (!$dong) return null;
-        foreach (self::tem($dong) as $e) if ($e['Qr'] === $qr && !self::cuaMinh($e, $c['id'])) return ['khac' => (string) ($e['NguoiKiemKe'] ?? '')];
+        foreach (self::tem($dong) as $e) if ($e['Qr'] === $qr && !self::cuaMinh($e, $c['id'])) return ['khac' => (string) ($e['NguoiKiemKe'] ?? ''), 'gio' => $e['ThoiGian'] ?? null];
         if ($dong['KhoaDoiTuong'] !== $d['khoa'])
             self::loi('KIEM_KE_QR_O_DONG_KHAC', 'Tem này đã được ghi ở một dòng khác của đợt. Xoá dòng cũ rồi quét lại.');
         return ['dong' => $dong];
@@ -257,7 +268,7 @@ final class KiemKeService
         return $this->ghi($userId, $dotId, function (array $c) use ($qr, $tungTem) {
             $d = $this->phanGiai($qr, $tungTem);
             $k = $this->kiemQr($c, $qr, $d);
-            if (isset($k['khac'])) return self::nguoiKhac($k['khac']);
+            if (isset($k['khac'])) return self::nguoiKhac($k['khac'], $k['gio']);
             $dong = $this->repo->dongTheoKhoa($c['dot'], $d['khoa']);
             $tuDong = ($d['loai'] === 'CUON_CHAN' && $tungTem) || $d['loai'] === 'CHO_XUAT_CHAN' || ($d['loai'] === 'CHO_XUAT_LE' && $d['da_xuat']);
             if ($tuDong) {
@@ -265,20 +276,21 @@ final class KiemKeService
                 $tem = $dong ? self::tem($dong) : []; $lan = $dong ? self::lanNhap($dong) : [];
                 if ($d['loai'] !== 'CUON_CHAN' && $dong) {
                     // Cùng kiện/đoạn đã ghi bằng chuỗi QR khác.
-                    if ((int) $dong['NguoiKiemKe_ID'] !== $c['id']) return self::nguoiKhac((string) $dong['NguoiKiemKe']);
+                    if ((int) $dong['NguoiKiemKe_ID'] !== $c['id']) return self::nguoiKhac((string) $dong['NguoiKiemKe'], $dong['ThoiGianKiemKe']);
                     return ['ket_qua' => 'DA_QUET', 'muc' => 'canh', 'thong_bao' => 'Bạn đã quét kiện này, không tính thêm.', 'dong' => $this->bayDong($dong, $c['id'])];
                 }
                 if ($lan) self::saiCheDo(false);
                 $tem[] = self::phanTu($qr, $c);
                 $so = match (true) { $d['da_xuat'] => [], $d['loai'] === 'CUON_CHAN' => ['SoLuongThucTe' => count($tem)], default => ['SoLuongThucTe' => 1] };
                 $ket = $this->luu($c, $d, $dong, $this->cotGhi($c, $tem, [], $so));
-                return $d['da_xuat']
+                return ($d['da_xuat']
                     ? ['ket_qua' => 'DA_GHI', 'muc' => 'canh', 'thong_bao' => 'Đã ghi dòng bất thường, không cộng vào tồn.', 'dong' => $ket]
-                    : ['ket_qua' => 'DA_GHI', 'muc' => 'ok', 'thong_bao' => $d['loai'] === 'CUON_CHAN' ? 'Đã ghi. Nhóm có ' . count($tem) . ' cuộn.' : 'Đã ghi kiện chờ xuất.', 'dong' => $ket];
+                    : ['ket_qua' => 'DA_GHI', 'muc' => 'ok', 'thong_bao' => $d['loai'] === 'CUON_CHAN' ? 'Đã ghi. Nhóm có ' . count($tem) . ' cuộn.' : 'Đã ghi kiện chờ xuất.', 'dong' => $ket])
+                    + ['doi_tuong' => self::doiTuong($d)];
             }
             // Cần nhập số ở màn 5, 6, 10 hoặc 12.
             if ($d['loai'] === 'CUON_CHAN') { if ($k || ($dong && self::tem($dong))) self::saiCheDo(true); }
-            elseif ($dong && (int) $dong['NguoiKiemKe_ID'] !== $c['id']) return self::nguoiKhac((string) $dong['NguoiKiemKe']);
+            elseif ($dong && (int) $dong['NguoiKiemKe_ID'] !== $c['id']) return self::nguoiKhac((string) $dong['NguoiKiemKe'], $dong['ThoiGianKiemKe']);
             $man = match ($d['loai']) { 'CUON_CHAN' => 'CUON_CHAN_SO_LUONG', default => $d['loai'] };
             return ['ket_qua' => 'CAN_NHAP', 'muc' => 'ok', 'thong_bao' => '', 'man' => $man, 'doi_tuong' => self::doiTuong($d),
                 'dong' => $dong ? $this->bayDong($dong, $c['id']) : null];
@@ -302,7 +314,6 @@ final class KiemKeService
     /** Màn 10: cộng dồn một lần nhập; gửi lại cùng ma_lan trả kết quả cũ. */
     public function nhapSoLuong(int $userId, int $dotId, string $qr, int $soLuong, string $maLan): array
     {
-        if ($soLuong < 1) self::soSai('Số lượng phải từ 1 trở lên.');
         return $this->ghi($userId, $dotId, function (array $c) use ($qr, $soLuong, $maLan) {
             $d = $this->phanGiai($qr, false);
             if ($d['loai'] !== 'CUON_CHAN') self::loaiDoi();
@@ -313,7 +324,7 @@ final class KiemKeService
                 return ['ket_qua' => 'DA_GHI', 'muc' => 'ok', 'thong_bao' => 'Lần nhập này đã được lưu trước đó.', 'dong' => $this->bayDong($dong, $c['id'])];
             $tong = array_sum(array_column($lan, 'SoLuong')) + $soLuong;
             if ($tong > self::SO_LON_NHAT) self::soSai('Tổng số lượng quá lớn.');
-            $lan[] = ['MaLan' => $maLan, 'SoLuong' => $soLuong, 'NguoiKiemKe_ID' => $c['id'], 'NguoiKiemKe' => $c['ten'], 'ThoiGian' => $c['gio']];
+            $lan[] = ['MaLan' => $maLan, 'SoLuong' => $soLuong, 'NguoiKiemKe_ID' => $c['id'], 'NguoiKiemKe' => $c['ten'], 'ThoiGian' => $c['gio'], 'Qr' => $qr];
             $ket = $this->luu($c, $d, $dong, $this->cotGhi($c, [], $lan, ['SoLuongThucTe' => $tong]));
             return ['ket_qua' => 'DA_GHI', 'muc' => 'ok', 'thong_bao' => 'Đã lưu. Nhóm có ' . $tong . ' cuộn.', 'dong' => $ket];
         });
@@ -326,9 +337,9 @@ final class KiemKeService
             $d = $this->phanGiai($qr, false);
             if ($d['loai'] !== $can || $d['da_xuat']) self::loaiDoi();
             $k = $this->kiemQr($c, $qr, $d);
-            if (isset($k['khac'])) return self::nguoiKhac($k['khac']);
+            if (isset($k['khac'])) return self::nguoiKhac($k['khac'], $k['gio']);
             $dong = $this->repo->dongTheoKhoa($c['dot'], $d['khoa']);
-            if ($dong && (int) $dong['NguoiKiemKe_ID'] !== $c['id']) return self::nguoiKhac((string) $dong['NguoiKiemKe']);
+            if ($dong && (int) $dong['NguoiKiemKe_ID'] !== $c['id']) return self::nguoiKhac((string) $dong['NguoiKiemKe'], $dong['ThoiGianKiemKe']);
             // Dữ liệu dòng bị sửa tay sai dạng: báo lỗi, không ghi đè làm mất dữ liệu.
             if ($dong) { self::tem($dong); self::lanNhap($dong); }
             if (($so['DanhSachSP_ID'] ?? null) !== null && !$this->repo->rows('SELECT id FROM DanhSachMaSP WHERE id=?', [$so['DanhSachSP_ID']]))
@@ -345,11 +356,11 @@ final class KiemKeService
         return $this->luuMot($userId, $dotId, $qr, 'CUON_LE', 'CUON_LE', ['SoDauThucTe' => $dau, 'SoCuoiThucTe' => $cuoi, 'ChieuDaiThucTe' => $dai]);
     }
 
-    /** Màn 6: C# chỉ so ChieuDaiThucTe của chờ xuất lẻ, nên chỉ lưu cột này. */
+    /** Màn 6: C# chỉ so ChieuDaiThucTe của chờ xuất lẻ; mốc lưu để màn 6 và màn 8 hiện lại đúng số đã nhập. */
     public function luuChoXuatLe(int $userId, int $dotId, string $qr, int $dau, int $cuoi, int $dai): array
     {
         self::kiemMoc($dau, $cuoi, $dai);
-        return $this->luuMot($userId, $dotId, $qr, 'CHO_XUAT_LE', 'CHO_XUAT_LE', ['ChieuDaiThucTe' => $dai]);
+        return $this->luuMot($userId, $dotId, $qr, 'CHO_XUAT_LE', 'CHO_XUAT_LE', ['SoDauThucTe' => $dau, 'SoCuoiThucTe' => $cuoi, 'ChieuDaiThucTe' => $dai]);
     }
 
     public function luuCuonLeMoi(int $userId, int $dotId, string $qr, int $sanPham, int $dau, int $cuoi, int $dai): array
@@ -420,7 +431,7 @@ final class KiemKeService
         foreach (self::tem($r) as $e) if (self::cuaMinh($e, $userId)) $tem[] = ['qr' => $e['Qr'], 'thoi_gian' => $e['ThoiGian'] ?? null];
         $lanToi = [];
         foreach ($lan as $i => $e) if (self::cuaMinh($e, $userId))
-            $lanToi[] = ['ma_lan' => $e['MaLan'], 'so_luong' => $e['SoLuong'], 'thoi_gian' => $e['ThoiGian'] ?? null, 'xoa_duoc' => $i === $cuoi];
+            $lanToi[] = ['ma_lan' => $e['MaLan'], 'so_luong' => $e['SoLuong'], 'thoi_gian' => $e['ThoiGian'] ?? null, 'qr' => $e['Qr'] ?? null, 'xoa_duoc' => $i === $cuoi];
         return ['dong' => $this->bayDong($r, $userId), 'tem' => $tem, 'lan_nhap' => $lanToi];
     }
 

@@ -15,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +53,8 @@ class MainActivity: ComponentActivity() {
     private var lastKeyTime=0L
     private val b4Scanner=B4ScannerFrame()
     private var b4LastGeneration=-1L
+    private val kkScanner=B4ScannerFrame()
+    private var kkLastGeneration=-1L
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         setContent { MaterialTheme(colorScheme=lightColorScheme(primary=Blue,secondary=Green,background=Bg,surface=Color.White,onSurface=Ink,error=Red), shapes=Shapes(small=RoundedCornerShape(8.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp))) { CatDay(model) } }
@@ -76,6 +79,19 @@ class MainActivity: ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
         b4Scanner.reset();b4LastGeneration=-1L
+        // Kiểm kê: chỉ màn quét KK-03 nhận mã từ đầu đọc; các màn nhập để phím đi vào ô đang gõ, không quét chồng.
+        if(model.screen=="KK-03"){
+            scanner.clear()
+            if(kkLastGeneration!=model.kkGeneration){kkScanner.invalidate();kkLastGeneration=model.kkGeneration}
+            val enter=event.keyCode==KeyEvent.KEYCODE_ENTER || event.keyCode==KeyEvent.KEYCODE_NUMPAD_ENTER
+            val c=event.unicodeChar
+            if(enter || c>=32 && c!=127 || event.isPrintingKey){
+                if(event.action==KeyEvent.ACTION_DOWN){val raw=kkScanner.key(c,enter,event.eventTime,model.kkQuetDuoc);if(raw!=null)model.quetKK(raw)}
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        kkScanner.reset();kkLastGeneration=-1L
         if(model.screen!="04" || model.busy){scanner.clear();return super.dispatchKeyEvent(event)}
         if(event.action==KeyEvent.ACTION_DOWN){
             if(event.eventTime-lastKeyTime>1500)scanner.clear()
@@ -108,18 +124,27 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 @Composable private fun Frame(m:AppModel,title:String,account:Boolean=false,footer:(@Composable ColumnScope.()->Unit)?=null,body:@Composable ColumnScope.()->Unit){Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){Header(title,m,account=account);if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)){Notice(m);body()};footer?.invoke(this)}}
 @Composable private fun CatDay(m:AppModel){
     BackHandler(m.screen!="01" || m.passwordOpen){if(m.passwordOpen&&!m.busy)m.passwordOpen=false else m.back()}
-    Surface(Modifier.fillMaxSize(),color=Bg){Box(Modifier.fillMaxSize()){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);"B4-01"->ExportMain(m);"B4-02"->ExportReview(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m);m.thongBaoNoi?.let{HienThongBaoNoi(it,m)}}}
+    LaunchedEffect(m.screen){if(m.screen=="02")m.vaoManChinh()}
+    Surface(Modifier.fillMaxSize(),color=Bg){Box(Modifier.fillMaxSize()){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);"B4-01"->ExportMain(m);"B4-02"->ExportReview(m);"KK-03"->KiemKeQuet(m);"KK-05","KK-06"->KiemKeMoc(m);"KK-10"->KiemKeSoLuong(m);"KK-12"->KiemKeKhongThay(m);"KK-08"->KiemKeDanhSach(m);"KK-09"->KiemKeChiTiet(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m);m.thongBaoNoi?.let{HienThongBaoNoi(it,m)}}}
 }
-/** Thông báo nổi tự tắt: xanh khoảng 1,5 giây, đỏ khoảng 3 giây, không có nút OK. */
+/** Thông báo nổi tự tắt: xanh khoảng 1,5 giây, cam và đỏ khoảng 3 giây, không có nút OK. */
 @Composable private fun BoxScope.HienThongBaoNoi(t:ThongBaoNoi,m:AppModel){
-    LaunchedEffect(t.ma){kotlinx.coroutines.delay(if(t.tot)1500L else 3000L);m.tatThongBaoNoi(t.ma)}
-    Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start=16.dp,end=16.dp,top=72.dp).fillMaxWidth().shadow(8.dp,RoundedCornerShape(10.dp)).background(if(t.tot)Color(0xFF146C43) else Red,RoundedCornerShape(10.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        Box(Modifier.size(26.dp).border(2.dp,Color.White,CircleShape),contentAlignment=Alignment.Center){Text(if(t.tot)"✓" else "!",color=Color.White,fontWeight=FontWeight.Bold,fontSize=15.sp)}
+    LaunchedEffect(t.ma){kotlinx.coroutines.delay(if(t.muc==MucBao.OK)1500L else 3000L);m.tatThongBaoNoi(t.ma)}
+    Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start=16.dp,end=16.dp,top=72.dp).fillMaxWidth().shadow(8.dp,RoundedCornerShape(10.dp)).background(when(t.muc){MucBao.OK->Color(0xFF146C43);MucBao.CANH->Orange;MucBao.LOI->Red},RoundedCornerShape(10.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Box(Modifier.size(26.dp).border(2.dp,Color.White,CircleShape),contentAlignment=Alignment.Center){Text(if(t.muc==MucBao.OK)"✓" else "!",color=Color.White,fontWeight=FontWeight.Bold,fontSize=15.sp)}
         Column(verticalArrangement=Arrangement.spacedBy(2.dp)){Text(t.tieuDe,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=15.sp);if(t.noiDung.isNotBlank())Text(t.noiDung,color=Color.White,fontSize=13.sp)}
     }
 }
 @Composable private fun Login(m:AppModel){var name by remember{mutableStateOf("")};var password by remember{mutableStateOf("")};Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(18.dp),verticalArrangement=Arrangement.Center){Spacer(Modifier.height(90.dp));Panel{Heading("Đăng nhập");Field("Tên đăng nhập",name,{name=it},!m.busy);Field("Mật khẩu",password,{password=it},!m.busy,password=true);Primary("ĐĂNG NHẬP",!m.busy){m.login(name,password);password=""};if(m.busy)LinearProgressIndicator(Modifier.fillMaxWidth());Notice(m)};Spacer(Modifier.height(20.dp))}}
-@Composable private fun Home(m:AppModel){Frame(m,"CatDay_DG",footer={Secondary("Đăng xuất",!m.busy,m::logout)}){Small("Người dùng: ${m.user?.s("username").orEmpty()}");Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3)};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};if(m.exporter)Box(Modifier.weight(1f)){HomeTile("Xác nhận xuất kho","Quét QR xuất hàng",!m.busy,m::openB4)}else Spacer(Modifier.weight(1f))}}}
+@Composable private fun Home(m:AppModel){val kk=m.kk?.takeIf{it.coKiemKe};Frame(m,"CatDay_DG",footer={Secondary("Đăng xuất",!m.busy,m::logout)}){Small("Người dùng: ${m.user?.s("username").orEmpty()}")
+    // Kho đang kiểm kê: không vẽ ba ô nghiệp vụ, chỉ thẻ cam, ô Kiểm kê kho (người có quyền) và Đổi mật khẩu (mô phỏng màn 2).
+    if(kk!=null){
+        Column(Modifier.fillMaxWidth().background(Color(0xFFFFF4E5),RoundedCornerShape(12.dp)).border(1.dp,Color(0xFFF5C07A),RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){Text("Kho đang kiểm kê",fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFF8A4B00));Text("Đợt ${kk.maDot} · bắt đầu ${ChuKK.gio(kk.batDau)}. Các chức năng lập kế hoạch, cắt dây và xuất kho tạm ẩn cho đến khi C# tắt kiểm kê.",fontSize=13.sp,color=Color(0xFF6B3B00))}
+        if(kk.coQuyen)HomeTile("Kiểm kê kho","Quét tem, ghi số thực tế",!m.busy,m::openKiemKe)
+        Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};Spacer(Modifier.weight(1f))}
+        return@Frame
+    }
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3)};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};if(m.exporter)Box(Modifier.weight(1f)){HomeTile("Xác nhận xuất kho","Quét QR xuất hàng",!m.busy,m::openB4)}else Spacer(Modifier.weight(1f))}}}
 @Composable private fun HomeTile(title:String,sub:String,enabled:Boolean,onClick:()->Unit){Column(Modifier.fillMaxWidth().heightIn(min=112.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).clickable(enabled=enabled,onClick=onClick).padding(12.dp),verticalArrangement=Arrangement.Center){Heading(title);Small(sub)}}
 @Composable private fun PasswordDialog(m:AppModel){var old by remember{mutableStateOf("")};var new by remember{mutableStateOf("")};var again by remember{mutableStateOf("")};AlertDialog(onDismissRequest={if(!m.busy)m.passwordOpen=false},title={Heading("Đổi mật khẩu")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){Small("Mật khẩu mới từ 8 ký tự, tối đa 72 byte, khác mật khẩu hiện tại.");Field("Mật khẩu hiện tại",old,{old=it},!m.busy,password=true);Field("Mật khẩu mới",new,{new=it},!m.busy,password=true);Field("Nhập lại mật khẩu mới",again,{again=it},!m.busy,password=true);Notice(m)}},confirmButton={TextButton(onClick={m.password(old,new,again)},enabled=!m.busy){Text("Lưu mật khẩu")}},dismissButton={TextButton(onClick={m.passwordOpen=false},enabled=!m.busy){Text("Hủy")}})}
 @Composable private fun Worklist(m:AppModel){Frame(m,"Cắt/lấy dây",account=true,footer={Row(verticalAlignment=Alignment.CenterVertically){Switch(m.continuous,{m.continuous=it},enabled=!m.busy);Spacer(Modifier.width(8.dp));Text("Quét liên tiếp")};Primary("QUÉT QR",m.scanAllowed,action=m::openScan)}){
@@ -276,4 +301,89 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
         text={Text("Kế hoạch ${fmt(i.plannedLengthM)} m, thực tế ${fmt(i.lengthM)} m (${if(i.chenhLechM<0)"thiếu" else "dư"} ${fmt(chenh)} m). Vẫn xuất kho theo ${fmt(i.lengthM)} m?")},
         confirmButton={TextButton(onClick={hoiLech=false;m.confirmB4(true)},enabled=m.b4ConfirmAllowed){Text("Có, xuất kho",color=Orange,fontWeight=FontWeight.SemiBold)}},
         dismissButton={TextButton(onClick={hoiLech=false}){Text("Không",fontWeight=FontWeight.SemiBold)}})
+}
+
+// ── Kiểm kê (đợt 6): đúng mô phỏng bản 6, màn 3, 5, 6, 8, 9, 10, 12 ──
+@Composable private fun TheLoi(t:String){Text(t,color=Red,fontSize=14.sp,modifier=Modifier.fillMaxWidth().background(Color(0xFFFFF0ED),RoundedCornerShape(8.dp)).border(1.dp,Color(0xFFF3B8AE),RoundedCornerShape(8.dp)).padding(10.dp))}
+@Composable private fun HuyKhongGhi(m:AppModel,t:String="Hủy, không ghi"){TextButton(onClick=m::huyNhapKK,enabled=!m.busy,modifier=Modifier.fillMaxWidth().heightIn(min=44.dp)){Text(t,color=Muted)}}
+private fun tenChieu(c:Int)=if(c<0)"Nghịch (số giảm dần)" else "Thuận (số tăng dần)"
+@Composable private fun KiemKeQuet(m:AppModel){
+    var camera by remember{mutableStateOf(false)};val context=LocalContext.current;val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){camera=it};val kk=m.kk
+    Frame(m,"Kiểm kê kho",footer={Primary("DÒNG TÔI ĐÃ QUÉT (${kk?.soDong?:0})",!m.busy,action=m::moDanhSachKK);Secondary(if(camera)"Dừng camera" else "Dùng camera dự phòng",!m.busy){if(camera)camera=false else if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)camera=true else permission.launch(Manifest.permission.CAMERA)}}){
+        Panel{Row(verticalAlignment=Alignment.CenterVertically){Heading("Đợt ${kk?.maDot.orEmpty()}");Spacer(Modifier.weight(1f));Text("Đang kiểm kê",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFF146C43),modifier=Modifier.background(Color(0xFFE3F4EA),RoundedCornerShape(999.dp)).padding(horizontal=10.dp,vertical=4.dp))};Small("Người quét: ${m.user?.s("username").orEmpty()} · Bạn đã quét ${kk?.soLan?:0} tem, ${kk?.soDong?:0} dòng")}
+        Row(Modifier.fillMaxWidth().heightIn(min=44.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).clickable(enabled=!m.busy){m.kkTungTem=!m.kkTungTem}.padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            Checkbox(m.kkTungTem,{m.kkTungTem=it},enabled=!m.busy);Column(verticalArrangement=Arrangement.spacedBy(2.dp)){Text("Quét từng tem",fontSize=15.sp,fontWeight=FontWeight.SemiBold);Small(if(m.kkTungTem)"Mỗi tem quét được tính là 1 cuộn chẵn" else "Quét 1 tem đại diện rồi nhập số cuộn đếm được")}}
+        if(camera)NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={camera=false;m.quetKK(it)})
+        else Column(Modifier.fillMaxWidth().heightIn(min=220.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterVertically)){Text("▣",fontSize=64.sp,color=Blue);Text("Sẵn sàng quét QR",fontSize=18.sp,fontWeight=FontWeight.SemiBold);Text("Hướng đầu đọc vào tem và nhấn nút quét trên máy POS. Mỗi cuộn chỉ quét một tem.",fontSize=13.sp,color=Muted,textAlign=TextAlign.Center)}
+    }
+}
+@Composable private fun KiemKeMoc(m:AppModel){
+    val dt=m.kkKetQua?.doiTuong;val h=dt?.heThong;val mo=m.kkMoc;val le=m.screen=="KK-05"
+    Frame(m,if(le)"Cuộn lẻ" else "Chờ xuất – đoạn cắt",footer={Secondary("Đặt lại theo số hệ thống",!m.busy,m::datLaiMocKK);Primary("LƯU SỐ THỰC TẾ",!m.busy,true,m::luuMocKK);HuyKhongGhi(m)}){
+        Panel{if(le)DataLine("Mã cuộn",dt?.maCuon.orEmpty()) else DataLine("Mã đoạn",ChuKK.soKhoa(dt?.khoa.orEmpty())+(dt?.keHoach?.let{" · kế hoạch $it"}?:""));DataLine("Sản phẩm",dt?.sanPham?.ma.orEmpty());if(h?.soDau!=null && h.soCuoi!=null && h.chieuDai!=null)DataLine("Trên hệ thống",ChuKK.moc(h.soDau,h.soCuoi,h.chieuDai))}
+        if(mo!=null){
+            Small("Số thực tế (sửa nếu khác):")
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Field("Số đầu (m)",mo.oDau(),{t->m.kkMoc=m.kkMoc?.suaDau(t)},!m.busy,number=true,modifier=Modifier.weight(1f));Field("Số cuối (m)",mo.oCuoi(),{t->m.kkMoc=m.kkMoc?.suaCuoi(t)},!m.busy,number=true,modifier=Modifier.weight(1f))}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Field("Chiều dài còn (m)",mo.oDai(),{t->m.kkMoc=m.kkMoc?.suaDai(t)},!m.busy,number=true,modifier=Modifier.weight(1f));Box(Modifier.weight(1f)){Combo("Chiều",mo.chieu,listOf(1,-1),::tenChieu,!m.busy){c->m.kkMoc=m.kkMoc?.doiChieu(c)}}}
+            val loi=mo.loi();if(loi.isNotEmpty())TheLoi(loi)
+        }
+    }
+}
+@Composable private fun KiemKeSoLuong(m:AppModel){
+    val dt=m.kkKetQua?.doiTuong;val d=m.kkKetQua?.dong
+    Frame(m,"Cuộn chẵn – nhập số lượng",footer={Primary("LƯU LẦN ĐẾM NÀY",!m.busy,true,m::luuSoCuonKK);HuyKhongGhi(m)}){
+        Panel{DataLine("Sản phẩm",dt?.sanPham?.ma.orEmpty());DataLine("Quy cách","${dt?.quyCach?:0} m / cuộn");DataLine("Tem vừa quét",m.kkQr);DataLine("Trên hệ thống",dt?.heThong?.soLuong?.let{"$it cuộn"}?:"—");DataLine("Đã kiểm kê","${d?.soLuong?:0} cuộn")}
+        Field("Số cuộn đếm được lần này",m.kkSoCuon,{m.kkSoCuon=it},!m.busy && m.kkLanDem?.khoa!=true,number=true)
+        if(m.kkSoCuon.isNotEmpty() && soNguyen(m.kkSoCuon)==null)TheLoi("Chỉ nhận số nguyên ≥ 0.")
+    }
+}
+@Composable private fun KiemKeKhongThay(m:AppModel){
+    Frame(m,"Không tìm thấy cuộn",footer={if(m.kkCach=="moi")Primary("LƯU KHAI BÁO",!m.busy,true,m::luuKhaiBaoKK);HuyKhongGhi(m,"Bỏ qua, không ghi")}){
+        Panel{Heading("Tem này không có trong hệ thống");Small(m.kkQr)}
+        Combo("Chọn cách ghi",m.kkCach,listOf("","moi","cdd"),{when(it){"moi"->"Khai báo cuộn lẻ mới";"cdd"->"Ghi là chưa định danh";else->"— Chọn —"}},!m.busy){m.kkCach=it}
+        if(m.kkCach=="moi"){
+            Field("Tìm sản phẩm (gõ mã hoặc tên)",m.kkTuKhoa,m::timSanPhamKK,!m.busy)
+            if(m.kkGoiY.isNotEmpty())Panel{m.kkGoiY.forEach{p->Text(buildAnnotatedString{withStyle(SpanStyle(fontWeight=FontWeight.Bold)){append(p.ma)};append(" · ${p.ten}")},Modifier.fillMaxWidth().clickable(enabled=!m.busy){m.chonSanPhamKK(p)}.padding(vertical=8.dp))}}
+            Panel{DataLine("Mã sản phẩm",m.kkSanPham?.ma?:"—");DataLine("Tên sản phẩm",m.kkSanPham?.ten?:"—")}
+            val kb=m.kkKhaiBao
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Field("Số cuối (m)",kb.cuoi,{t->m.kkKhaiBao=m.kkKhaiBao.copy(cuoi=t)},!m.busy,number=true,modifier=Modifier.weight(1f));Box(Modifier.weight(1f)){Combo("Chiều",kb.chieu,listOf(1,-1),::tenChieu,!m.busy){c->m.kkKhaiBao=m.kkKhaiBao.copy(chieu=c)}}}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.Bottom){Field("Chiều dài dây (m)",kb.dai,{t->m.kkKhaiBao=m.kkKhaiBao.copy(dai=t)},!m.busy,number=true,modifier=Modifier.weight(1f));Column(Modifier.weight(1f).padding(bottom=10.dp)){Small("Số đầu (tự tính)");Text(kb.oDau(),fontSize=20.sp,fontWeight=FontWeight.SemiBold)}}
+            val loi=kb.loi();if(loi.isNotEmpty())TheLoi(loi)
+        }
+    }
+    if(m.kkCach=="cdd")AlertDialog(onDismissRequest={if(!m.busy)m.kkCach=""},title={Heading("Ghi tem này là chưa định danh?")},text={Text("Chỉ lưu mã tem, người quét và giờ quét. Không có số liệu, không ảnh hưởng tồn.")},
+        confirmButton={TextButton(onClick=m::ghiChuaDinhDanhKK,enabled=!m.busy){Text("Có")}},dismissButton={TextButton(onClick={m.kkCach=""},enabled=!m.busy){Text("Không")}})
+}
+@Composable private fun KiemKeDanhSach(m:AppModel){
+    Frame(m,"Dòng tôi đã quét",footer={Primary("QUÉT TIẾP",!m.busy,action=m::quetTiepKK)}){
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){listOf("tat_ca" to "Tất cả","chan" to "Chẵn","le" to "Lẻ","cho_xuat" to "Chờ xuất","bat_thuong" to "Bất thường").forEach{(k,t)->FilterChip(selected=m.kkLoc==k,onClick={m.kkLoc=k},label={Text(t)},enabled=!m.busy)}}
+        m.kkDanhSachLoc.forEach{d->key(d.id){val h=ChuKK.dongHien(d)
+            Column(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).clickable(enabled=!m.busy){m.moDongKK(d)}.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(h.nhan,fontSize=11.sp,fontWeight=FontWeight.Bold,color=Color(h.mau))
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){Column(Modifier.weight(1f)){Text(h.ten,fontWeight=FontWeight.SemiBold);Small(h.phu)};Text(h.giaTri,fontWeight=FontWeight.Bold,fontSize=16.sp)}
+            }}}
+    }
+}
+@Composable private fun DongXoa(chinh:String,phu:String,xoaDuoc:Boolean,enabled:Boolean,hoiXoa:()->Unit){Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).padding(12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){Column(Modifier.weight(1f)){Text(chinh,fontSize=14.sp,fontWeight=FontWeight.Medium);Small(phu)};if(xoaDuoc)OutlinedButton(onClick=hoiXoa,enabled=enabled,shape=RoundedCornerShape(8.dp)){Text("Xoá KK",color=Red)}}}
+@Composable private fun KiemKeChiTiet(m:AppModel){
+    val c=m.kkChiTiet;var hoi by remember{mutableStateOf<Triple<String?,String?,String>?>(null)}
+    Frame(m,"Chi tiết nhóm của tôi",footer={Primary("QUÉT TIẾP",!m.busy,action=m::quetTiepKK)}){
+        if(c!=null){
+            val d=c.dong;val soLuong=d.cheDo=="SO_LUONG";val kien=d.loai=="CHO_XUAT_CHAN"
+            Panel{Heading(if(kien)"Kiện ${ChuKK.soKhoa(d.khoa)}"+(d.keHoach?.let{" · $it"}?:"") else "${d.sanPham?.ma.orEmpty()} · Lot ${d.lot.orEmpty()}");Small(if(kien)"Quy cách ${d.quyCach?:0} m" else "Quy cách ${d.quyCach?:0} m / cuộn · "+(if(soLuong)"nhập số lượng" else "quét từng tem"))
+                Row(verticalAlignment=Alignment.CenterVertically){Small("Của bạn");Spacer(Modifier.weight(1f));Text(if(soLuong)"${d.soLuongToi} cuộn" else "${d.soTem} tem",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Blue)}}
+            Small(if(soLuong)"Các lần bạn đã nhập (mới nhất trước):" else "Các tem bạn đã quét (mới nhất trước):")
+            if(soLuong){
+                val ds=c.lanNhap.mapIndexed{i,l->i to l}.reversed()
+                ds.forEach{(i,l)->key(l.maLan){DongXoa("Lần ${i+1} · ${l.soLuong} cuộn","Lúc ${ChuKK.gio(l.thoiGian)}"+(l.qr?.let{" · tem $it"}?:""),l.xoaDuoc,!m.busy){hoi=Triple(null,l.maLan,"Lần ${i+1} · ${l.soLuong} cuộn")}}}
+                if(ds.isEmpty())Small("Bạn chưa có lần nhập nào cho nhóm này.")
+            }else{
+                val ds=c.tem.reversed()
+                ds.take(5).forEach{t->key(t.qr){DongXoa(t.qr,"Quét lúc ${ChuKK.gio(t.thoiGian)}",true,!m.busy){hoi=Triple(t.qr,null,t.qr)}}}
+                if(ds.size>5)Small("… và ${ds.size-5} tem cũ hơn của bạn")
+            }
+        }
+    }
+    hoi?.let{h->AlertDialog(onDismissRequest={if(!m.busy)hoi=null},title={Heading("Xoá KK")},text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text("Nếu tiếp tục dữ liệu sẽ xoá và bạn cần quét lại?");Small(h.third)}},
+        confirmButton={TextButton(onClick={hoi=null;m.xoaKK(h.first,h.second,h.third)},enabled=!m.busy){Text("Có")}},dismissButton={TextButton(onClick={hoi=null}){Text("Không")}})}
 }

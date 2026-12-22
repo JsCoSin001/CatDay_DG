@@ -34,8 +34,8 @@ class MaterialDraft(val row: JSONObject, stock: JSONObject) {
     val number get() = row.getInt("row")
     val product get() = row.getLong("product_id")
 }
-/** Thông báo nổi tự tắt (xanh = thành công, đỏ = bị từ chối); ma để biết thông báo nào đang hiện. */
-data class ThongBaoNoi(val tieuDe:String,val noiDung:String,val tot:Boolean,val ma:Long)
+/** Thông báo nổi tự tắt (xanh = thành công, cam = cảnh báo, đỏ = bị từ chối); ma để biết thông báo nào đang hiện. */
+data class ThongBaoNoi(val tieuDe:String,val noiDung:String,val tot:Boolean,val ma:Long,val muc:MucBao=if(tot)MucBao.OK else MucBao.LOI)
 class AppModel(app: Application): AndroidViewModel(app) {
     private val api = Api(BuildConfig.SERVER_URL)
     private val journal = Journal(app)
@@ -107,6 +107,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var thongBaoNoi by mutableStateOf<ThongBaoNoi?>(null); private set
     private var maThongBao=0L
     private fun baoNoi(tieuDe:String,noiDung:String,tot:Boolean){thongBaoNoi=ThongBaoNoi(tieuDe,noiDung,tot,++maThongBao)}
+    private fun baoKK(b:BaoKK){thongBaoNoi=ThongBaoNoi(b.tieuDe,b.noiDung,b.muc==MucBao.OK,++maThongBao,b.muc)}
     fun tatThongBaoNoi(ma:Long){if(thongBaoNoi?.ma==ma)thongBaoNoi=null}
     fun clearMessage(){message=""}
     private fun show(id:String){screen=id}
@@ -117,7 +118,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         viewModelScope.launch {
             try { block() } catch(e:Exception){
                 if(e is kotlinx.coroutines.CancellationException) throw e
-                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { api.clear(); user=null;passwordOpen=false;clearPlanning();show("01") } else if(pending!=null && user!=null) show("11")
+                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { api.clear(); user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
                 notice(if(e is ApiError || e is IllegalArgumentException) e.message.orEmpty() else "Không thể xử lý yêu cầu. Kiểm tra kết nối hoặc liên hệ quản trị.")
             } finally { busy=false }
         }
@@ -125,12 +126,17 @@ class AppModel(app: Application): AndroidViewModel(app) {
     fun login(name:String,password:String)=run {
         require(name.isNotBlank() && password.isNotEmpty()){ "Vui lòng nhập tài khoản và mật khẩu." }
         user=withContext(Dispatchers.IO){api.login(name.trim(),password)}
-        resetScope();clearPlanning();resetB4()
+        resetScope();clearPlanning();resetB4();resetKK()
         if(pending!=null || journalFault){ show("11");notice("Có giao dịch chưa xác minh. Vui lòng kiểm tra trước khi tiếp tục.") }
-        else if(planner)show("02") else {show("03");loadPlans()}
+        else {
+            // Kho đang kiểm kê thì mọi người vào màn chính (ba ô nghiệp vụ ẩn); hỏi trạng thái lỗi thì giữ như hiện trạng.
+            kk=try{taiKK()}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;null}
+            if(kk==null)notice("Không hỏi được trạng thái kiểm kê.")
+            if(planner || kiemKeBat){kkMoiTai=true;show("02")} else {show("03");loadPlans()}
+        }
     }
     fun logout()=run {
-        try {request("logout",obj())} finally {api.clear();user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();show("01")}
+        try {request("logout",obj())} finally {api.clear();user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
     }
     fun password(old:String,new:String,again:String)=run {
         require(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
@@ -379,8 +385,149 @@ class AppModel(app: Application): AndroidViewModel(app) {
         }else notice("Chưa xác minh được kiện đã xuất (${r.s("state")}). Không gửi lại tự động; cần đối chiếu.")
     }
 
+    // ── Kiểm kê (đợt 6, spec 7.6): màn KK-03 quét, KK-05/06/10/12 nhập, KK-08 dòng của tôi, KK-09 chi tiết ──
+    var kk by mutableStateOf<TrangThaiKK?>(null); private set
+    private var kkMoiTai=false
+    private var kkHoiJob:kotlinx.coroutines.Job?=null
+    private var kkTimJob:kotlinx.coroutines.Job?=null
+    val kiemKeBat get()=kk?.coKiemKe==true
+    var kkTungTem by mutableStateOf(true)
+    var kkGeneration by mutableStateOf(0L); private set
+    var kkQr by mutableStateOf(""); private set
+    var kkKetQua by mutableStateOf<KetQuaKK?>(null); private set
+    var kkMoc by mutableStateOf<MocNhap?>(null)
+    var kkSoCuon by mutableStateOf("")
+    var kkLanDem by mutableStateOf<LanDem?>(null); private set
+    var kkCach by mutableStateOf("")
+    var kkKhaiBao by mutableStateOf(KhaiBaoMoi())
+    var kkTuKhoa by mutableStateOf(""); private set
+    var kkGoiY by mutableStateOf<List<SanPhamKK>>(emptyList()); private set
+    var kkSanPham by mutableStateOf<SanPhamKK?>(null); private set
+    var kkDanhSach by mutableStateOf<List<DongKK>>(emptyList()); private set
+    var kkLoc by mutableStateOf("tat_ca")
+    var kkChiTiet by mutableStateOf<ChiTietKK?>(null); private set
+    val kkQuetDuoc get()=screen=="KK-03" && kiemKeBat && kk?.coQuyen==true && !busy && pending==null && !journalFault
+    private fun resetKK(){kk=null;kkMoiTai=false;kkHoiJob?.cancel();kkTimJob?.cancel();kkTungTem=true;kkGeneration++;boManNhapKK();kkDanhSach=emptyList();kkChiTiet=null}
+    private fun boManNhapKK(){kkQr="";kkKetQua=null;kkMoc=null;kkSoCuon="";kkLanDem=null;kkCach="";kkKhaiBao=KhaiBaoMoi();kkTuKhoa="";kkGoiY=emptyList();kkSanPham=null}
+    private suspend fun taiKK()=DocKK.trangThai(request("api/kiem-ke/trang-thai"))
+    /** Mỗi lần về màn chính hỏi lại trạng thái; lỗi thì màn chính giữ như hiện trạng (anh Bill chốt 22/12). */
+    fun vaoManChinh(){
+        if(kkMoiTai){kkMoiTai=false;return}
+        if(user==null)return
+        kkHoiJob?.cancel()
+        kkHoiJob=viewModelScope.launch{try{kk=taiKK()}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;kk=null;notice("Không hỏi được trạng thái kiểm kê.")}}
+    }
+    private fun dotKK()=kk?.dotId?:throw IllegalArgumentException("Không có đợt kiểm kê đang mở.")
+    fun openKiemKe()=run{
+        require(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
+        kkHoiJob?.cancel() // lần hỏi của màn chính về trễ không được ghi đè trạng thái vừa tải
+        kk=taiKK();require(kiemKeBat && kk?.coQuyen==true){"Kho không còn kiểm kê hoặc tài khoản không có quyền kiểm kê."}
+        boManNhapKK();kkGeneration++;show("KK-03")
+    }
+    private suspend fun capNhatSoKK(){try{kk=taiKK()}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e}}
+    private suspend fun veManQuetKK(){boManNhapKK();kkGeneration++;show("KK-03");capNhatSoKK();if(!kiemKeBat)show("02")}
+    /** Lỗi khi ghi: không tự gửi lại; không biết kết quả thì báo quét lại để kiểm tra; đợt đóng thì về màn chính. */
+    private suspend fun loiGhiKK(e:Exception,tieuDe:String="Lưu thất bại",biTuChoi:()->Unit={}){
+        if(e is kotlinx.coroutines.CancellationException)throw e
+        if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE"))throw e
+        val (b,veNha)=if(e is ApiError)ChuKK.baoLoi(e.status,e.code,e.message.orEmpty(),kkQr,kk?.maDot.orEmpty(),tieuDe) else ChuKK.baoLoi(null,"","",kkQr,kk?.maDot.orEmpty(),tieuDe)
+        baoKK(b);if(veNha){boManNhapKK();kkGeneration++;show("02")} else if(e is ApiError && !ChuKK.chuaBiet(e.status,e.code))biTuChoi()
+    }
+    private suspend fun quetVaMoKK(qr:String){
+        val dot=dotKK();kkQr=qr
+        val k=try{DocKK.ketQua(request("api/kiem-ke/quet",obj("dot_id" to dot,"qr" to qr,"quet_tung_tem" to kkTungTem)))}catch(e:Exception){loiGhiKK(e);return}
+        if(k.ketQua!="CAN_NHAP"){baoKK(ChuKK.baoQuet(k));kkQr="";capNhatSoKK();return}
+        val dt=k.doiTuong!!;val d=k.dong;kkKetQua=k
+        when(k.man){
+            "CUON_LE","CHO_XUAT_LE"->{val h=dt.heThong!!;kkMoc=if(d?.soDau!=null && d.soCuoi!=null && d.chieuDai!=null)MocNhap.tu(d.soDau,d.soCuoi,d.chieuDai) else MocNhap.tu(h.soDau!!,h.soCuoi!!,h.chieuDai!!);show(if(k.man=="CUON_LE")"KK-05" else "KK-06")}
+            "CUON_CHAN_SO_LUONG"->{kkSoCuon="";kkLanDem=LanDem(UUID.randomUUID().toString());show("KK-10")}
+            else->{
+                kkGoiY=emptyList()
+                if(d!=null && d.loai=="CUON_LE"){kkCach="moi";kkSanPham=d.sanPham;kkTuKhoa=d.sanPham?.let{"${it.ma} · ${it.ten}"}.orEmpty();kkKhaiBao=KhaiBaoMoi(d.soCuoi?.toString().orEmpty(),d.chieuDai?.toString().orEmpty(),if((d.soCuoi?:0)<(d.soDau?:0))-1 else 1)}
+                else{kkCach="";kkSanPham=null;kkTuKhoa="";kkKhaiBao=KhaiBaoMoi()}
+                show("KK-12")
+            }
+        }
+    }
+    fun quetKK(raw:String,generation:Long=kkGeneration){
+        if(!kkQuetDuoc || generation!=kkGeneration)return
+        run{
+            val qr=raw.trim();require(qr.isNotEmpty() && qr.length<=2000 && qr.none{it.isISOControl()}){"Mã QR không hợp lệ."}
+            kkGeneration++;quetVaMoKK(qr)
+        }
+    }
+    private fun ghiKK(path:String,body:JSONObject,tieuDeLoi:String="Lưu thất bại",biTuChoi:()->Unit={},thanhCong:(KetQuaKK)->BaoKK)=run{
+        body.put("dot_id",dotKK()).put("qr",kkQr)
+        val k=try{DocKK.ketQua(request(path,body))}catch(e:Exception){loiGhiKK(e,tieuDeLoi,biTuChoi);return@run}
+        baoKK(if(k.ketQua=="NGUOI_KHAC_DA_QUET")ChuKK.baoQuet(k) else thanhCong(k));veManQuetKK()
+    }
+    private fun chuaLuu(loi:String){baoKK(BaoKK(MucBao.LOI,"Chưa lưu được",loi))}
+    fun luuMocKK(){
+        if(busy || (screen!="KK-05" && screen!="KK-06"))return
+        val m=kkMoc?:return;val loi=m.loiKhiLuu();if(loi.isNotEmpty()){chuaLuu(loi);return}
+        ghiKK(if(screen=="KK-05")"api/kiem-ke/cuon-le" else "api/kiem-ke/cho-xuat-le",obj("so_dau" to m.dau,"so_cuoi" to m.cuoi,"chieu_dai" to m.dai)){BaoKK(MucBao.OK,"Đã lưu số thực tế","${m.dau} → ${m.cuoi} · ${m.dai} m")}
+    }
+    fun datLaiMocKK(){val h=kkKetQua?.doiTuong?.heThong?:return;kkMoc=MocNhap.tu(h.soDau?:return,h.soCuoi?:return,h.chieuDai?:return)}
+    /** Màn 10: cùng một lần đếm giữ nguyên ma_lan tới khi lưu được, bấm lưu lại không cộng hai lần. */
+    fun luuSoCuonKK(){
+        if(busy || screen!="KK-10")return
+        val lan=kkLanDem?:return
+        if(!lan.khoa)ChuKK.loiSoCuon(kkSoCuon)?.let{chuaLuu(it);return}
+        val n=lan.soGui(kkSoCuon)!!
+        // Từ lúc gửi tới khi biết kết quả, số và mã lần bị khóa (ô nhập bị tắt) — xem LanDem.
+        kkLanDem=lan.daGui(n);kkSoCuon=n.toString()
+        // Máy chủ từ chối chắc chắn (4xx) thì lần này chưa ghi: mở khóa để sửa số.
+        ghiKK("api/kiem-ke/cuon-chan-so-luong",obj("so_luong" to n,"ma_lan" to lan.maLan),biTuChoi={kkLanDem=lan}){k->BaoKK(MucBao.OK,"Đã lưu lần đếm","$n cuộn · nhóm đã kiểm kê ${k.dong?.soLuong?:n} cuộn")}
+    }
+    fun timSanPhamKK(t:String){
+        kkTuKhoa=t;kkSanPham=null;kkTimJob?.cancel()
+        val q=t.trim().take(100)
+        if(q.isEmpty()){kkGoiY=emptyList();return}
+        kkTimJob=viewModelScope.launch{
+            kotlinx.coroutines.delay(300)
+            kkGoiY=try{DocKK.sanPhamList(request("api/kiem-ke/san-pham",query=mapOf("q" to q)))}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;emptyList()}
+        }
+    }
+    fun chonSanPhamKK(p:SanPhamKK){kkTimJob?.cancel();kkSanPham=p;kkTuKhoa="${p.ma} · ${p.ten}";kkGoiY=emptyList()}
+    fun luuKhaiBaoKK(){
+        if(busy || screen!="KK-12")return
+        val k=kkKhaiBao;val loi=k.loiKhiLuu(kkSanPham!=null);if(loi.isNotEmpty()){chuaLuu(loi);return}
+        val sp=kkSanPham!!;val dau=k.dau()!!;val cuoi=soNguyen(k.cuoi)!!;val dai=soNguyen(k.dai)!!
+        ghiKK("api/kiem-ke/cuon-le-moi",obj("san_pham_id" to sp.id,"so_dau" to dau,"so_cuoi" to cuoi,"chieu_dai" to dai)){BaoKK(MucBao.OK,"Đã lưu khai báo cuộn lẻ mới","${sp.ma} · $dau → $cuoi · $dai m")}
+    }
+    fun ghiChuaDinhDanhKK(){
+        if(busy || screen!="KK-12")return
+        val qr=kkQr;kkCach=""
+        ghiKK("api/kiem-ke/chua-dinh-danh",obj()){BaoKK(MucBao.OK,"Đã ghi tem chưa định danh",ChuKK.rutGon(qr))}
+    }
+    private suspend fun taiDanhSachKK(){kkDanhSach=DocKK.danhSach(request("api/kiem-ke/dong-cua-toi"))}
+    fun moDanhSachKK()=run{require(kiemKeBat){"Kho không còn kiểm kê."};taiDanhSachKK();kkLoc="tat_ca";show("KK-08")}
+    val kkDanhSachLoc get()=kkDanhSach.filter{d->when(kkLoc){"chan"->d.loai=="CUON_CHAN";"le"->d.loai=="CUON_LE";"cho_xuat"->d.loai=="CHO_XUAT_CHAN"||d.loai=="CHO_XUAT_LE";"bat_thuong"->d.batThuong;else->true}}
+    /** Bấm dòng màn 8: cuộn chẵn, kiện lấy nguyên → màn 9; loại khác mở lại màn nhập bằng cách quét lại QR của dòng (không ghi gì). */
+    fun moDongKK(d:DongKK)=run{
+        if(d.loai=="CUON_CHAN" || d.loai=="CHO_XUAT_CHAN"){kkChiTiet=DocKK.chiTiet(request("api/kiem-ke/dong/${d.id}"));show("KK-09")}
+        else{val qr=d.qr?:throw IllegalArgumentException("Dòng này không có mã tem để mở lại.");quetVaMoKK(qr)}
+    }
+    fun xoaKK(qr:String?,maLan:String?,mo:String)=run{
+        val c=kkChiTiet?:return@run
+        val body=obj("dot_id" to dotKK(),"chi_tiet_id" to c.dong.id).apply{if(qr!=null)put("qr",qr) else put("ma_lan",maLan)}
+        val k=try{DocKK.ketQua(request("api/kiem-ke/xoa",body))}catch(e:Exception){loiGhiKK(e,"Xoá thất bại");return@run}
+        baoKK(BaoKK(MucBao.OK,"Đã xoá KK",mo));capNhatSoKK()
+        if(k.dong==null){try{taiDanhSachKK()}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e};kkChiTiet=null;show("KK-08")}
+        else kkChiTiet=try{DocKK.chiTiet(request("api/kiem-ke/dong/${c.dong.id}"))}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;kkChiTiet}
+    }
+    private fun backKK(){
+        when(screen){
+            "KK-03"->{boManNhapKK();kkGeneration++;show("02")}
+            "KK-05","KK-06","KK-10","KK-12","KK-08"->{boManNhapKK();kkGeneration++;show("KK-03");viewModelScope.launch{capNhatSoKK()}}
+            "KK-09"->{kkChiTiet=null;show("KK-08");run{taiDanhSachKK()}}
+        }
+    }
+    fun huyNhapKK(){if(!busy)backKK()}
+    fun quetTiepKK(){if(!busy){kkChiTiet=null;boManNhapKK();kkGeneration++;show("KK-03");viewModelScope.launch{capNhatSoKK()}}}
+
     fun back(){
         if(busy||pending!=null||journalFault)return
-        clearMessage();when(screen){"02"->logout();"03"->if(planner)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"B4-01"->{resetB4();show("02")};"B4-02"->cancelB4Review();"12A"->show("02");"12B"->{clearPlanning();show("12A")}}
+        clearMessage();when(screen){"02"->logout();"03"->if(planner)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"B4-01"->{resetB4();show("02")};"B4-02"->cancelB4Review();"12A"->show("02");"12B"->{clearPlanning();show("12A")};else->if(screen.startsWith("KK-"))backKK()}
     }
 }
