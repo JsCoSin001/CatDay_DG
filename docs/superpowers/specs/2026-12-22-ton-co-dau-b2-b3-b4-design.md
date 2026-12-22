@@ -360,6 +360,30 @@ dòng đã xuất ở màn 8 hiện "—"; đầu đọc ở màn nhập để p
 **Kiểm thử.** JVM: tính ô theo đúng ví dụ mô phỏng (1000 → 1750 Thuận, sửa cuối 1700 → đầu 950; đổi Nghịch → cuối 250; dài 0, âm, chữ → lỗi),
 đọc phản hồi (thiếu trường → lỗi), đổi giờ. PHP cho các sửa máy chủ. Build APK + toàn bộ test JVM. Chưa thử được trên POS, đầu đọc, camera thật.
 
+### 7.7. Đợt 7 — AD01 và AD06 (bổ sung 22/12)
+
+**AD01 — anh chốt 22/12 16:23: không cho nhập số cắt thực tế, phải cắt theo kế hoạch.** Quyết định này thay cho Q08/AD01 của
+bản bàn giao C# (quyết định mới nhất của chủ dự án được ưu tiên). Android và Laravel giữ nguyên: màn cắt chỉ chọn đoạn theo kế hoạch,
+máy chủ ghi `LichSuCat.ChieuDaiCat` = `KeHoachCatChiTiet.ChieuDaiCanCat` và vẫn kiểm `expected_cut_length`. Không thêm ô nhập,
+không thêm hộp Có/Không ở B3. Chiều dài thực tế khác kế hoạch (nếu có) chỉ phát sinh khi C# sửa B3; B4 Android đã cảnh báo trường hợp
+đó (mục 7.3). Mô phỏng màn 4 "B3 – Cắt lẻ có chiều dài thực tế" trong khung mô phỏng B4/B2 là bản anh không duyệt.
+
+**AD06 — rà các đường ghi của Laravel (không phải sửa mã).**
+
+| Đường ghi | Bảng bị ghi | Kết quả rà |
+|---|---|---|
+| B2 lưu kế hoạch (`/api/b3/simple-plan/save`) | thêm `KeHoach`, `KeHoachHang`, `KeHoachHangQuyCachCuonChan`, `KeHoachCatNhom`, `KeHoachCatChiTiet` | Chỉ thêm mới; kiểm tồn có dấu và đặt trước trong giao dịch (đợt 1). Không sửa/xóa kế hoạch cũ. |
+| B3 lấy nguyên (`/execute/take-whole`) | thêm `LichSuLayCuon`, `B3QrSuDung`, `B3ThaoTac` | Chỉ thêm; kiểm nhóm Lot và pool chẵn so với đặt trước trong giao dịch (đợt 2); QR dùng một lần. |
+| B3 cắt (`/execute/cut`) | thêm `TonCuonLe`, `LichSuCat`, `B3QrSuDung`, `B3ThaoTac`; sửa `KeHoachCatNhom.TonCuonLe_ID` (chỉ khi đang NULL), `TonCuonLe` mốc | Mốc chỉ đổi trên cuộn đang cắt, kiểm đúng 1 dòng; đặt trước của cuộn lẻ kiểm trong giao dịch; không đụng lịch sử cắt cũ. |
+| B4 xác nhận (`/api/b4/confirm`) | sửa 4 cột xuất trên `LichSuCat`/`LichSuLayCuon` | Điều kiện `id` + cờ cũ, kiểm đúng 1 dòng, kiểm phiên bản từ lúc quét (đợt 3). |
+| Kiểm kê (`/api/kiem-ke/*`) | `KiemKeKhoChiTiet` | Chỉ trong đợt `DANG_KIEM_KE`, kiểm cờ và đợt trong giao dịch (đợt 5). |
+| Đổi mật khẩu | `users.password_hash` | Không liên quan dữ liệu kho. |
+
+Laravel không có đường xóa, hoàn tác hay sửa lịch sử B3/B4, nên không có thác xóa (cascade) và không thể phá dữ liệu đã xuất (Q05–Q07).
+Mọi lần ghi dùng `B3Transaction` (`BEGIN IMMEDIATE`) trên cùng một kết nối, `foreign_key_constraints` bật. Cổng kiểm kê cho hoàn tác B3
+(bản bàn giao mục 5) không áp dụng cho Laravel vì Laravel không có hoàn tác. Máy chủ không chặn B2/B3/B4 khi cờ kiểm kê bật, giống C#
+(`KiemKeKhoGuard` chỉ chặn ở giao diện, không chặn trong lớp `*_DB`); Android ẩn các chức năng này khi cờ bật (đợt 6).
+
 ## 8. Kiểm thử
 
 Test viết trước (TDD), chạy PHPUnit trên SQLite `:memory:` theo `phpunit.xml` và các helper schema có sẵn trong `tests/Support`.
