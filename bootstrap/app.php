@@ -35,9 +35,9 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // B4 errors never infer rollback from HTTP status. Do not include SQL or request data.
-        $exceptions->dontReportWhen(fn (\Throwable $e) => app()->bound('request') && request()->is('api/b4/*'));
+        $exceptions->dontReportWhen(fn (\Throwable $e) => app()->bound('request') && request()->is('api/b4/*','api/kiem-ke/*'));
         $exceptions->render(function (\Throwable $e, Request $request) {
-            if (!$request->is('api/b4/*')) return null;
+            if (!$request->is('api/b4/*','api/kiem-ke/*')) return null;
             $status=500; $code='EXECUTION_FAILED'; $message='Chưa xác định được kết quả xử lý.';
             if ($e instanceof B3Exception) { $status=$e->httpStatus; $code=$e->errorCode; $message=$e->getMessage(); }
             elseif ($e instanceof AuthenticationException) {$status=401;$code='AUTH_REQUIRED';$message='Vui lòng đăng nhập lại.';}

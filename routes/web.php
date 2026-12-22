@@ -43,3 +43,18 @@ Route::prefix('/api/b4')->middleware(['b3.request-id','auth','active.user'])->gr
     Route::post('/confirm',[\App\Http\Controllers\B4\ExportController::class,'confirm']);
     Route::post('/recovery/status',[\App\Http\Controllers\B4\ExportController::class,'recovery']);
 });
+
+// Kiểm kê Android (spec mục 7.5): cùng phiên HTTPS như B4; quyền Admin/Wh/Worker_WH kiểm trong KiemKeService.
+Route::prefix('/api/kiem-ke')->middleware(['b3.request-id','auth','active.user'])->group(function(){
+    Route::get('/trang-thai',[\App\Http\Controllers\KiemKe\KiemKeController::class,'trangThai']);
+    Route::post('/quet',[\App\Http\Controllers\KiemKe\KiemKeController::class,'quet']);
+    Route::post('/cuon-chan-so-luong',[\App\Http\Controllers\KiemKe\KiemKeController::class,'cuonChanSoLuong']);
+    Route::post('/cuon-le',[\App\Http\Controllers\KiemKe\KiemKeController::class,'cuonLe']);
+    Route::post('/cho-xuat-le',[\App\Http\Controllers\KiemKe\KiemKeController::class,'choXuatLe']);
+    Route::post('/cuon-le-moi',[\App\Http\Controllers\KiemKe\KiemKeController::class,'cuonLeMoi']);
+    Route::post('/chua-dinh-danh',[\App\Http\Controllers\KiemKe\KiemKeController::class,'chuaDinhDanh']);
+    Route::get('/san-pham',[\App\Http\Controllers\KiemKe\KiemKeController::class,'sanPham']);
+    Route::get('/dong-cua-toi',[\App\Http\Controllers\KiemKe\KiemKeController::class,'dongCuaToi']);
+    Route::get('/dong/{id}',[\App\Http\Controllers\KiemKe\KiemKeController::class,'chiTiet']);
+    Route::post('/xoa',[\App\Http\Controllers\KiemKe\KiemKeController::class,'xoa']);
+});

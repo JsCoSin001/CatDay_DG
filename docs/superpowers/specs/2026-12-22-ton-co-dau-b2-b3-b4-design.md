@@ -240,6 +240,95 @@ hoặc `SoLuongThucTe × COALESCE(ChieuDai_1cuon,0)` (lấy nguyên, `CHO_XUAT_C
 - Đối chiếu trên bản sao `real-b4-test - Copy.db` đã áp hai migration kiểm kê: thêm vài dòng kiểm kê giả lên kiện chờ xuất thật,
   so `laThieuSauKiemKe` với kết quả chạy chính `KetQuaKiemKeHieuLucSql` của C# trên cùng file.
 
+### 7.5. Đợt 5 — backend kiểm kê cho Android (bổ sung 22/12, anh duyệt 22/12)
+
+**Mục đích.** Android quét tem và ghi **số thực tế** vào `KiemKeKhoChiTiet` của đợt C# đang mở, đúng hợp đồng dữ liệu C# đọc
+(handoff 21/12 mục 7, spec C# 19/12 TODO-ANDROID-KK-01…09). Quyết định 22/12: "kiểm kê chỉ ghi nhận thực tế", "làm đơn giản cho bài toán đơn giản".
+Đợt 5 chỉ làm máy chủ (API cho các màn đã duyệt 1, 2, 3, 5, 6, 8, 9, 10, 12). Giao diện Android ở đợt 6.
+
+**Không làm.** Không tạo/đổi trạng thái đợt, không duyệt. Không ghi bảng nào ngoài `KiemKeKhoChiTiet`. Không ghi `*HeThong`, `TrangThaiApDung`,
+`MaLoi`, `NoiDungLoi`, `ThoiGianApDung`, `CachKiemDem`, `HeSoChieu`, `PhienBan`, `MaCuon`. Không đổi cấu trúc CSDL. Máy chủ không chặn B2/B3/B4 khi cờ bật
+(C# coi cờ chỉ để ẩn giao diện; Android ẩn ở đợt 6) — quyết định của tôi.
+
+**Điều kiện mỗi lần ghi** (`PRAGMA foreign_keys=ON`, rồi một giao dịch `BEGIN IMMEDIATE` qua `B3Transaction`):
+1. Người dùng đang hoạt động, vai trò `Admin`, `Wh` hoặc `Worker_WH` (KK-01), ngược lại 403 `KIEM_KE_FORBIDDEN`.
+2. Cờ `ConfigApp(Ten='KiemKeKho')`: `trim(GiaTri)` bằng `true` không phân biệt hoa thường; có đúng đợt `DANG_KIEM_KE` và `id` bằng `dot_id` gửi lên.
+   Sai → 409 `KIEM_KE_DOT_DONG`: "Đợt kiểm kê đã được duyệt hoặc đã đóng. Lần quét vừa rồi không được lưu."
+3. Phân giải QR lại trong giao dịch; kiểm tra QR chưa có trong `QrDaQuetJson` của dòng khác của đợt (KK-04, đọc bằng `json_each`).
+4. Mọi `INSERT/UPDATE/DELETE` phải ảnh hưởng đúng 1 dòng, ngược lại hủy giao dịch.
+5. Giờ ghi: `SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')` một lần đầu giao dịch, dùng cho phần tử JSON và `ThoiGianKiemKe`.
+
+**Phân giải QR** (QR đã cắt khoảng trắng hai đầu; chuỗi này dùng cho khóa `QR:` và JSON), theo thứ tự handoff 7.4:
+
+| Bước | Mã quét | Kết quả |
+|---|---|---|
+| 1 | `xuat;v1;le;…` (`ExportQrCodec`), 6 trường khớp `ExportRepository::candidate('le',id)` | `CHO_XUAT_LE`, `CXL:<LichSuCat_ID>`; đã xuất → dòng bất thường. Tem lệch lịch sử → 409 đỏ. |
+| 2 | `TonCuonLe.MaCuon` = `QrResolver::partialLookupKey(qr)`, mọi trạng thái | `CUON_LE`, `LE:<TonCuonLe_ID>` |
+| 3 | `B3QrSuDung.RawQr` `DA_LAY_NGUYEN` | `CHO_XUAT_CHAN`, `CXC:<LichSuLayCuon_ID>`; đã xuất → dòng bất thường. `DA_CHUYEN_LE` (bước 2 không thấy) → 409 đỏ. |
+| 4 | `cuontp;<mã>;<quy cách>;…` khớp `fullMaBinsByCode` (một sản phẩm, đúng quy cách, tồn 0 vẫn nhận) | `CUON_CHAN`, `CHAN:<SP>:<khóa Lot>:<QuyCach>` |
+| 5 | Mã Bin thuần khớp đúng một nhóm chẵn | `CUON_CHAN`, chỉ dùng ở chế độ nhập số lượng; chế độ từng tem → 422 đỏ "mã không phân biệt từng cuộn" |
+| 6 | Không khớp gì (kể cả `cuontp` không có nhóm, mã sai định dạng) | màn 12 `KHONG_TIM_THAY` |
+
+Mã khớp nhiều sản phẩm hoặc mã Bin khớp nhiều nhóm → 409 đỏ, không ghi (quyết định của tôi; bản sao có 0 trường hợp).
+Chế độ từng tem: tem `cuontp` phải có trường thứ tư khác rỗng, thiếu → như mã Bin.
+
+**Ghi theo loại.** Mọi dòng: `LoaiDoiTuong`, `KhoaDoiTuong` (từng ký tự theo handoff 7.3), `TrangThaiKiemDem='DA_KIEM'`, `NguoiKiemKe_ID`, `NguoiKiemKe`,
+`ThoiGianKiemKe` = người và giờ của phần tử/lần nhập mới nhất còn lại. Phần tử JSON: `{"Qr":"…","NguoiKiemKe_ID":12,"NguoiKiemKe":"…","ThoiGian":"…"}`
+(`json_encode` gọn, `JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES`).
+
+| Loại | Khi nào | Cột ghi thêm |
+|---|---|---|
+| Chẵn, từng tem | ngay khi quét | `DanhSachSP_ID`, `TTThanhPham_ID` + `MaBin` (TP nhỏ nhất của nhóm, như `NhomChanTpSql`), `Lot` (khóa Lot), `QuyCach`; QR vào JSON; `SoLuongThucTe` = số phần tử |
+| Chẵn, nhập số lượng | màn 10 | như trên, JSON `[]`; `GhiChu` = mảng `{"MaLan":"<uuid>","SoLuong":300,"NguoiKiemKe_ID":…,"NguoiKiemKe":"…","ThoiGian":"…"}`; `SoLuongThucTe` = tổng |
+| Chờ xuất chẵn | ngay khi quét | `LichSuLayCuon_ID`, `SoLuongThucTe=1` |
+| Chờ xuất lẻ | màn 6 | `LichSuCat_ID`, `ChieuDaiThucTe` (C# chỉ so cột này) |
+| Cuộn lẻ có sẵn | màn 5 | `TonCuonLe_ID`, `SoDauThucTe`, `SoCuoiThucTe`, `ChieuDaiThucTe` |
+| Cuộn lẻ mới | màn 12 | khóa `QR:<qr>`, `LoaiDoiTuong='CUON_LE'`, `DanhSachSP_ID`, ba số thực tế |
+| Chưa định danh | màn 12 "Có" | khóa `QR:<qr>`, `LoaiDoiTuong='CHUA_DINH_DANH'` |
+| Kiện/đoạn đã xuất | ngay khi quét (cam) | như chờ xuất tương ứng, không có số thực tế (C# báo `DA_XUAT`) |
+
+Số: số nguyên 0…2147483647. Cuộn lẻ, chờ xuất lẻ, cuộn lẻ mới: `|cuối − đầu| = dài` và `đầu ≠ cuối`, sai → 422. Chiều Thuận/Nghịch chỉ ở Android.
+Nhập số lượng: `so_luong` 1…2147483647, tổng vượt giới hạn → 422.
+
+**Một QR một lần, chế độ nhóm.** QR đã có trong JSON của người khác → không ghi, trả cảnh báo cam "Cuộn này đã được A quét lúc HH:mm".
+Của chính mình: tem chẵn/kiện chờ xuất → cam "Bạn đã quét tem này, không tính thêm"; dòng một QR (lẻ, chờ xuất lẻ, khai báo mới, chưa định danh) → mở lại để sửa,
+lưu thì ghi đè số và thay phần tử JSON. Dòng một đối tượng do người khác ghi (khác chuỗi QR, cùng khóa) → cam "đã được A quét".
+Một nhóm chẵn một chế độ trong đợt: JSON có phần tử = từng tem; `GhiChu` có lần nhập = nhập số lượng; sai chế độ → 409 đỏ nói rõ chế độ đang dùng.
+
+**Xoá KK** (chỉ khi đợt còn `DANG_KIEM_KE`, chỉ của mình): tem của mình trong nhóm từng tem; lần nhập **gần nhất** của mình trong nhóm nhập số lượng
+(lần khác → 409); dòng một QR → xoá phần tử. Tính lại `SoLuongThucTe` và người/giờ gần nhất. Không còn phần tử và lần nhập nào → `DELETE` dòng
+(để C# coi là "không ai quét" chứ không phải "đếm được 0") — quyết định của tôi. Đã xoá rồi → trả thành công `DA_XOA_TRUOC`.
+
+**Mất phản hồi** (không cần sổ mới): quét lại cùng QR không cộng hai lần; nhập số lượng mang `ma_lan` (uuid Android tạo một lần mỗi lần bấm Lưu),
+gửi lại cùng `ma_lan` trả kết quả cũ; lưu lẻ/chờ xuất/khai báo ghi đè cùng số; xoá theo `qr`/`ma_lan` lặp lại trả `DA_XOA_TRUOC`. Android vẫn không tự gửi lại.
+
+**API** (session như B4, middleware `b3.request-id, auth, active.user`, tiền tố `/api/kiem-ke`, trả `{"success":true,…}` + `Cache-Control: no-store`,
+lỗi theo khuôn `B3Exception`; thân JSON có khóa lạ hoặc sai kiểu → 422 `KIEM_KE_YEU_CAU_SAI`):
+
+| Đường dẫn | Thân / tham số | Trả |
+|---|---|---|
+| `GET /trang-thai` | — | `co_kiem_ke` (cờ bật và có đợt DANG_KIEM_KE), `dot` {`id`,`ma_dot`,`bat_dau`} hoặc null, `cua_toi` {`so_dong`,`so_lan`} |
+| `POST /quet` | `dot_id`, `qr`, `quet_tung_tem` (bool) | `ket_qua` ∈ `DA_GHI`, `DA_QUET`, `NGUOI_KHAC_DA_QUET`, `CAN_NHAP`; `muc` ∈ `ok`,`canh`; `thong_bao`; `man` (khi `CAN_NHAP`: `CUON_LE`, `CHO_XUAT_LE`, `CUON_CHAN_SO_LUONG`, `KHONG_TIM_THAY`); `doi_tuong` (loại, sản phẩm, số trên hệ thống); `dong` (dòng của tôi nếu có) |
+| `POST /cuon-chan-so-luong` | `dot_id`, `qr`, `so_luong`, `ma_lan` | `dong` sau khi ghi |
+| `POST /cuon-le`, `POST /cho-xuat-le` | `dot_id`, `qr`, `so_dau`, `so_cuoi`, `chieu_dai` | `dong` |
+| `POST /cuon-le-moi` | `dot_id`, `qr`, `san_pham_id`, `so_dau`, `so_cuoi`, `chieu_dai` | `dong` |
+| `POST /chua-dinh-danh` | `dot_id`, `qr` | `dong` |
+| `GET /dong-cua-toi?loc=` | `loc` ∈ `tat_ca`,`chan`,`le`,`cho_xuat`,`bat_thuong` | `dong[]` của tôi trong đợt đang mở |
+| `GET /dong/{id}` | — | `dong` + `tem[]` (Qr, ThoiGian) hoặc `lan_nhap[]` (MaLan, SoLuong, ThoiGian, `xoa_duoc`) của tôi |
+| `POST /xoa` | `dot_id`, `chi_tiet_id`, đúng một trong `qr`, `ma_lan` | `ket_qua` ∈ `DA_XOA`, `DA_XOA_TRUOC`; `dong` hoặc null |
+| `GET /san-pham?q=` | 1…100 ký tự | tối đa 20 sản phẩm (`id`,`ma`,`ten`) khớp `Ma`/`Ten` (LIKE, thoát `%`,`_`) |
+
+"Bất thường" ở màn 8: `CHUA_DINH_DANH`, `CUON_LE` không có `TonCuonLe_ID`, chờ xuất đã xuất. Số trên hệ thống: chẵn = `Ton` nhóm theo `TonKhoCoDau`
+(mâu thuẫn → null); lẻ = hai mốc `TonCuonLe`; chờ xuất = giá trị hiệu lực sau kiểm kê nếu có, ngược lại lịch sử gốc.
+
+**Mã nguồn.** File mới (anh cho phép 22/12): `app/Http/Controllers/KiemKe/KiemKeController.php`, `app/Services/KiemKe/KiemKeService.php`,
+`app/Repositories/KiemKe/KiemKeRepository.php`, `tests/Feature/KiemKe/KiemKeTest.php`. Sửa: `routes/web.php`.
+
+**Kiểm thử.** TDD trên `:memory:` (fixture B4 + `KIEM_KE_DDL` + `ConfigApp` + chỉ mục `UX_KK_Active`), các ca trong bản thiết kế gửi anh
+(`/mnt/project-files/catday-specs/dot-5-kiem-ke-backend-thiet-ke.md` mục 11), và một test băm các bảng tồn/kế hoạch/lịch sử trước–sau để chứng minh
+chỉ `KiemKeKhoChiTiet` đổi. Đối chiếu trên bản sao `real-b4-test - Copy.db` đã áp hai migration: ghi qua API, rồi script khớp dòng theo đúng cách
+`PhanLoaiTrucTiep` của C# (theo cột ID, `KhoaLotUngVien`/`TimNhomChan`) và kiểm tra không khóa nào trùng khóa C# sinh cho dòng "không ai quét".
+
 ## 8. Kiểm thử
 
 Test viết trước (TDD), chạy PHPUnit trên SQLite `:memory:` theo `phpunit.xml` và các helper schema có sẵn trong `tests/Support`.
