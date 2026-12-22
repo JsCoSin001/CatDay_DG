@@ -373,15 +373,17 @@ private fun tenChieu(c:Int)=if(c<0)"Nghịch (số giảm dần)" else "Thuận 
             Panel{Heading(if(kien)"Kiện ${ChuKK.soKhoa(d.khoa)}"+(d.keHoach?.let{" · $it"}?:"") else "${d.sanPham?.ma.orEmpty()} · Lot ${d.lot.orEmpty()}");Small(if(kien)"Quy cách ${d.quyCach?:0} m" else "Quy cách ${d.quyCach?:0} m / cuộn · "+(if(soLuong)"nhập số lượng" else "quét từng tem"))
                 Row(verticalAlignment=Alignment.CenterVertically){Small("Của bạn");Spacer(Modifier.weight(1f));Text(if(soLuong)"${d.soLuongToi} cuộn" else "${d.soTem} tem",fontSize=20.sp,fontWeight=FontWeight.Bold,color=Blue)}}
             Small(if(soLuong)"Các lần bạn đã nhập (mới nhất trước):" else "Các tem bạn đã quét (mới nhất trước):")
+            // Phân trang 15 mục một trang (anh Bill chốt 22/12), mới nhất trước.
+            val tong:Int;val trang:Int;val soTrang:Int
             if(soLuong){
-                val ds=c.lanNhap.mapIndexed{i,l->i to l}.reversed()
-                ds.forEach{(i,l)->key(l.maLan){DongXoa("Lần ${i+1} · ${l.soLuong} cuộn","Lúc ${ChuKK.gio(l.thoiGian)}"+(l.qr?.let{" · tem $it"}?:""),l.xoaDuoc,!m.busy){hoi=Triple(null,l.maLan,"Lần ${i+1} · ${l.soLuong} cuộn")}}}
-                if(ds.isEmpty())Small("Bạn chưa có lần nhập nào cho nhóm này.")
+                val t=Trang.cua(c.lanNhap.mapIndexed{i,l->i to l}.reversed(),m.kkTrang);tong=c.lanNhap.size;trang=t.so;soTrang=t.tong
+                t.muc.forEach{(i,l)->key(l.maLan){DongXoa("Lần ${i+1} · ${l.soLuong} cuộn","Lúc ${ChuKK.gio(l.thoiGian)}"+(l.qr?.let{" · tem $it"}?:""),l.xoaDuoc,!m.busy){hoi=Triple(null,l.maLan,"Lần ${i+1} · ${l.soLuong} cuộn")}}}
+                if(tong==0)Small("Bạn chưa có lần nhập nào cho nhóm này.")
             }else{
-                val ds=c.tem.reversed()
-                ds.take(5).forEach{t->key(t.qr){DongXoa(t.qr,"Quét lúc ${ChuKK.gio(t.thoiGian)}",true,!m.busy){hoi=Triple(t.qr,null,t.qr)}}}
-                if(ds.size>5)Small("… và ${ds.size-5} tem cũ hơn của bạn")
+                val t=Trang.cua(c.tem.reversed(),m.kkTrang);tong=c.tem.size;trang=t.so;soTrang=t.tong
+                t.muc.forEach{e->key(e.qr){DongXoa(e.qr,"Quét lúc ${ChuKK.gio(e.thoiGian)}",true,!m.busy){hoi=Triple(e.qr,null,e.qr)}}}
             }
+            if(soTrang>1)Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={m.kkTrang=trang-1},enabled=!m.busy&&trang>1){Text("‹ Trước")};Spacer(Modifier.weight(1f));Small("$trang/$soTrang · $tong");Spacer(Modifier.weight(1f));TextButton(onClick={m.kkTrang=trang+1},enabled=!m.busy&&trang<soTrang){Text("Sau ›")}}
         }
     }
     hoi?.let{h->AlertDialog(onDismissRequest={if(!m.busy)hoi=null},title={Heading("Xoá KK")},text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){Text("Nếu tiếp tục dữ liệu sẽ xoá và bạn cần quét lại?");Small(h.third)}},

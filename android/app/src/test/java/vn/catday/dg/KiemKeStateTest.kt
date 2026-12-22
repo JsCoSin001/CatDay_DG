@@ -48,6 +48,12 @@ class KiemKeStateTest {
         val k=l.daGui(30);assertTrue(k.khoa);assertEquals("u-1",k.maLan);assertEquals(30L,k.soGui("35"));assertEquals(30L,k.soGui("abc"))
         assertNull(l.soGui("3a"))
     }
+    @Test fun phanTrang15MucMotTrang(){
+        val ds=(1..32).toList()
+        assertEquals(Trang((1..15).toList(),1,3),Trang.cua(ds,1));assertEquals(Trang((31..32).toList(),3,3),Trang.cua(ds,3))
+        assertEquals(Trang((31..32).toList(),3,3),Trang.cua(ds,9));assertEquals(Trang((1..15).toList(),1,3),Trang.cua(ds,0))
+        assertEquals(Trang(emptyList<Int>(),1,1),Trang.cua(emptyList<Int>(),2))
+    }
     @Test fun docTrangThai(){
         val t=DocKK.trangThai(j("""{"success":true,"co_kiem_ke":true,"co_quyen":true,"dot":{"id":1,"ma_dot":"KK-2026-12-22","bat_dau":"2026-12-22T01:00:00.000Z"},"cua_toi":{"so_dong":24,"so_lan":38}}"""))
         assertEquals(TrangThaiKK(true,true,1,"KK-2026-12-22","2026-12-22T01:00:00.000Z",24,38),t)
@@ -93,6 +99,9 @@ class KiemKeStateTest {
         assertEquals(DongHien("CUỘN LẺ",0xFF146C43,"E10-262446/5-03","Mốc 1000 → 1700","700 m"),h("""{"loai":"CUON_LE","khoa":"LE:3","ma_cuon":"E10-262446/5-03","che_do":null,"so_dau":1000,"so_cuoi":1700,"chieu_dai":700}"""))
         assertEquals(DongHien("CHỜ XUẤT – ĐOẠN CẮT",0xFF8A4B00,"Đoạn 187 · DH001_01","Mốc 500 → 220 · giảm","280 m"),h("""{"loai":"CHO_XUAT_LE","khoa":"CXL:187","ke_hoach":"DH001_01","che_do":null,"so_dau":500,"so_cuoi":220,"chieu_dai":280}"""))
         assertEquals(DongHien("CHỜ XUẤT – LẤY NGUYÊN",0xFF8A4B00,"Kiện 42 · DH002_01","Quy cách 200 m","1 kiện"),h("""{"loai":"CHO_XUAT_CHAN","khoa":"CXC:42","ke_hoach":"DH002_01","che_do":null,"so_luong_thuc_te":1}"""))
+        // Hàng đã xuất kho: không có số thực tế, hiện "—" thay vì 0 (anh Bill chốt 22/12).
+        assertEquals(DongHien("BẤT THƯỜNG",0xFFB42318,"Kiện 42 · DH002_01","Quy cách 200 m · đã xuất kho","—"),h("""{"loai":"CHO_XUAT_CHAN","khoa":"CXC:42","ke_hoach":"DH002_01","che_do":null,"so_luong_thuc_te":null,"bat_thuong":true,"da_xuat":true}"""))
+        assertEquals(DongHien("BẤT THƯỜNG",0xFFB42318,"Đoạn 187 · DH001_01","đã xuất kho","—"),h("""{"loai":"CHO_XUAT_LE","khoa":"CXL:187","ke_hoach":"DH001_01","che_do":null,"bat_thuong":true,"da_xuat":true}"""))
         assertEquals(DongHien("BẤT THƯỜNG",0xFFB42318,"cuontp;264814;750;…","Chưa định danh","—"),h("""{"loai":"CHUA_DINH_DANH","khoa":"QR:cuontp;264814;750;2026110514","san_pham":null,"che_do":null,"bat_thuong":true,"qr":"cuontp;264814;750;2026110514"}"""))
     }
 }

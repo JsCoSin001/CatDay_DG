@@ -126,7 +126,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     fun login(name:String,password:String)=run {
         require(name.isNotBlank() && password.isNotEmpty()){ "Vui lòng nhập tài khoản và mật khẩu." }
         user=withContext(Dispatchers.IO){api.login(name.trim(),password)}
-        resetScope();clearPlanning();resetB4();resetKK()
+        resetScope();clearPlanning();resetB4();resetKK();b3TuManChinh=false
         if(pending!=null || journalFault){ show("11");notice("Có giao dịch chưa xác minh. Vui lòng kiểm tra trước khi tiếp tục.") }
         else {
             // Kho đang kiểm kê thì mọi người vào màn chính (ba ô nghiệp vụ ẩn); hỏi trạng thái lỗi thì giữ như hiện trạng.
@@ -149,7 +149,9 @@ class AppModel(app: Application): AndroidViewModel(app) {
     private fun resetReel(){cutLabels=emptyList();cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
     private fun clearPlanning(){imported=null;importToken="";workers=emptyList();workerId=null;suffix="";note="";minimum=1;existing=emptyList();existingDetails=emptyList();acknowledged=false;existingOpen=false;materialNumber=null;drafts.clear();confirmPlan=false}
     private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1","q" to search)).items("plans")}
-    fun openB3()=run{resetScope();show("03");loadPlans()}
+    /** Vào B3 từ màn chính thì quay lại về màn chính, kể cả người không lập kế hoạch (anh Bill chốt 22/12). */
+    private var b3TuManChinh=false
+    fun openB3()=run{resetScope();b3TuManChinh=true;show("03");loadPlans()}
     fun searchPlans()=run{loadPlans()}
     private suspend fun loadWorklist(){
         if(!scopeChosen)return
@@ -406,6 +408,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var kkDanhSach by mutableStateOf<List<DongKK>>(emptyList()); private set
     var kkLoc by mutableStateOf("tat_ca")
     var kkChiTiet by mutableStateOf<ChiTietKK?>(null); private set
+    var kkTrang by mutableStateOf(1)
     val kkQuetDuoc get()=screen=="KK-03" && kiemKeBat && kk?.coQuyen==true && !busy && pending==null && !journalFault
     private fun resetKK(){kk=null;kkMoiTai=false;kkHoiJob?.cancel();kkTimJob?.cancel();kkTungTem=true;kkGeneration++;boManNhapKK();kkDanhSach=emptyList();kkChiTiet=null}
     private fun boManNhapKK(){kkQr="";kkKetQua=null;kkMoc=null;kkSoCuon="";kkLanDem=null;kkCach="";kkKhaiBao=KhaiBaoMoi();kkTuKhoa="";kkGoiY=emptyList();kkSanPham=null}
@@ -505,7 +508,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val kkDanhSachLoc get()=kkDanhSach.filter{d->when(kkLoc){"chan"->d.loai=="CUON_CHAN";"le"->d.loai=="CUON_LE";"cho_xuat"->d.loai=="CHO_XUAT_CHAN"||d.loai=="CHO_XUAT_LE";"bat_thuong"->d.batThuong;else->true}}
     /** Bấm dòng màn 8: cuộn chẵn, kiện lấy nguyên → màn 9; loại khác mở lại màn nhập bằng cách quét lại QR của dòng (không ghi gì). */
     fun moDongKK(d:DongKK)=run{
-        if(d.loai=="CUON_CHAN" || d.loai=="CHO_XUAT_CHAN"){kkChiTiet=DocKK.chiTiet(request("api/kiem-ke/dong/${d.id}"));show("KK-09")}
+        if(d.loai=="CUON_CHAN" || d.loai=="CHO_XUAT_CHAN"){kkChiTiet=DocKK.chiTiet(request("api/kiem-ke/dong/${d.id}"));kkTrang=1;show("KK-09")}
         else{val qr=d.qr?:throw IllegalArgumentException("Dòng này không có mã tem để mở lại.");quetVaMoKK(qr)}
     }
     fun xoaKK(qr:String?,maLan:String?,mo:String)=run{
@@ -528,6 +531,6 @@ class AppModel(app: Application): AndroidViewModel(app) {
 
     fun back(){
         if(busy||pending!=null||journalFault)return
-        clearMessage();when(screen){"02"->logout();"03"->if(planner)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"B4-01"->{resetB4();show("02")};"B4-02"->cancelB4Review();"12A"->show("02");"12B"->{clearPlanning();show("12A")};else->if(screen.startsWith("KK-"))backKK()}
+        clearMessage();when(screen){"02"->logout();"03"->if(planner || b3TuManChinh)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"B4-01"->{resetB4();show("02")};"B4-02"->cancelB4Review();"12A"->show("02");"12B"->{clearPlanning();show("12A")};else->if(screen.startsWith("KK-"))backKK()}
     }
 }

@@ -351,6 +351,9 @@ Mất phản hồi: không tự gửi lại; đỏ "Chưa biết đã lưu hay c
 `cua_toi.so_lan_nhap`; chờ xuất lẻ lưu thêm mốc đã nhập (`SoDauThucTe`, `SoCuoiThucTe`) để màn 6/8 hiện lại "Mốc 500 → 220", C# vẫn chỉ so `ChieuDaiThucTe`.
 Mỗi lần nhập số lượng trong `GhiChu` thêm khóa `Qr` (tem đại diện) để màn 9 hiện "Lúc 12:00 · tem …"; C# không đọc `GhiChu`.
 
+**Anh chốt sau khi làm (22/12 15:26).** Chờ xuất lẻ giữ ghi mốc; màn 9 phân trang 15 mục một trang (thay cho "5 tem mới nhất");
+dòng đã xuất ở màn 8 hiện "—"; đầu đọc ở màn nhập để phím vào ô (xem lại sau khi thử POS); người không lập kế hoạch vào B3 từ màn chính thì quay lại về màn chính.
+
 **Mã nguồn.** File mới (anh cho phép 22/12): `android/app/src/main/java/vn/catday/dg/KiemKeState.kt` (tính ô, kiểm lỗi, đọc phản hồi, dựng chữ),
 `android/app/src/test/java/vn/catday/dg/KiemKeStateTest.kt`. Sửa: `AppModel.kt`, `MainActivity.kt`, `KiemKeService.php`, `KiemKeTest.php`.
 

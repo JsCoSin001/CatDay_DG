@@ -72,6 +72,14 @@ data class LanDem(val maLan:String,val soDaGui:Long?=null) {
     fun daGui(n:Long)=copy(soDaGui=n)
 }
 
+/** Một trang của danh sách màn 9 (anh Bill chốt 22/12: 15 mục một trang); số trang ngoài khoảng thì kẹp lại. */
+data class Trang<T>(val muc:List<T>,val so:Int,val tong:Int) {
+    companion object {
+        const val CO=15
+        fun <T> cua(ds:List<T>,so:Int):Trang<T>{val tong=maxOf(1,(ds.size+CO-1)/CO);val s=so.coerceIn(1,tong);return Trang(ds.drop((s-1)*CO).take(CO),s,tong)}
+    }
+}
+
 data class TrangThaiKK(val coKiemKe:Boolean,val coQuyen:Boolean,val dotId:Long?,val maDot:String,val batDau:String,val soDong:Int,val soLan:Int)
 data class SanPhamKK(val id:Long,val ma:String,val ten:String)
 data class HeThongKK(val soLuong:Long?,val soDau:Long?,val soCuoi:Long?,val chieuDai:Long?)
@@ -188,8 +196,8 @@ object ChuKK {
             "CUON_CHAN"->if(d.cheDo=="SO_LUONG")DongHien(nhan,mau,"$ten · Lot ${d.lot.orEmpty()}","Quy cách ${d.quyCach?:0} m · bạn nhập ${d.soLanNhap} lần","${d.soLuongToi} cuộn")
                 else DongHien(nhan,mau,"$ten · Lot ${d.lot.orEmpty()}","Quy cách ${d.quyCach?:0} m · quét từng tem","${d.soTem} cuộn")
             "CUON_LE"->DongHien(nhan,mau,d.maCuon?:rutGon(d.qr.orEmpty()),(if(d.maCuon==null)"Cuộn lẻ mới · " else "")+mocPhu(d)+(if(ten.isNotEmpty() && d.maCuon==null)" · $ten" else ""),"${d.chieuDai?:0} m")
-            "CHO_XUAT_LE"->DongHien(nhan,mau,tenChoXuat(d.loai,d.khoa,d.keHoach),mocPhu(d)+(if(d.daXuat)" · đã xuất kho" else ""),"${d.chieuDai?:0} m")
-            "CHO_XUAT_CHAN"->DongHien(nhan,mau,tenChoXuat(d.loai,d.khoa,d.keHoach),"Quy cách ${d.quyCach?:0} m"+(if(d.daXuat)" · đã xuất kho" else ""),"${d.soLuong?:0} kiện")
+            "CHO_XUAT_LE"->DongHien(nhan,mau,tenChoXuat(d.loai,d.khoa,d.keHoach),listOf(mocPhu(d),if(d.daXuat)"đã xuất kho" else "").filter{it.isNotEmpty()}.joinToString(" · "),if(d.daXuat)"—" else "${d.chieuDai?:0} m")
+            "CHO_XUAT_CHAN"->DongHien(nhan,mau,tenChoXuat(d.loai,d.khoa,d.keHoach),"Quy cách ${d.quyCach?:0} m"+(if(d.daXuat)" · đã xuất kho" else ""),if(d.daXuat)"—" else "${d.soLuong?:0} kiện")
             else->DongHien(nhan,mau,rutGon(d.qr?:d.khoa.removePrefix("QR:")),"Chưa định danh","—")
         }
     }
