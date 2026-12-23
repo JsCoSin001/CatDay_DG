@@ -16,6 +16,8 @@ Route::middleware(['b3.request-id','auth','active.user'])->group(function(){
  Route::get('/api/b3/plans',[PlanController::class,'index']);
  Route::get('/api/b3/plans/{id}/worklist',[PlanController::class,'worklist']);
  Route::get('/api/b3/worklist',[PlanController::class,'all']);
+ Route::get('/api/b3/ke-hoach-chua-nhan',[PlanController::class,'chuaNhan']);
+ Route::post('/api/b3/ke-hoach/{id}/da-nhan',[PlanController::class,'daNhan'])->whereNumber('id');
  Route::post('/api/b3/scan/resolve',[ScanController::class,'resolve']);
  Route::post('/api/b3/execute/take-whole',[ExecutionController::class,'takeWhole']);
  Route::post('/api/b3/execute/cut',[ExecutionController::class,'cut']);

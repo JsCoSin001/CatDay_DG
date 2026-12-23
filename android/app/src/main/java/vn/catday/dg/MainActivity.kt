@@ -1,8 +1,16 @@
 package vn.catday.dg
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -58,7 +66,17 @@ class MainActivity: ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         setContent { MaterialTheme(colorScheme=lightColorScheme(primary=Blue,secondary=Green,background=Bg,surface=Color.White,onSurface=Ink,error=Red), shapes=Shapes(small=RoundedCornerShape(8.dp),medium=RoundedCornerShape(12.dp),large=RoundedCornerShape(16.dp))) { CatDay(model) } }
+        if(savedInstanceState==null)xemTuThongBao(intent)
     }
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);xemTuThongBao(intent)}
+    private fun xemTuThongBao(i:Intent?){val id=i?.getLongExtra(EXTRA_KE_HOACH,0)?:0;if(id>0)model.xemKeHoach(id)}
+    override fun onResume(){
+        super.onResume()
+        PhienLamViec.appDangMo=true;PhienLamViec.batDau(this)
+        val nm=getSystemService(NotificationManager::class.java)
+        model.mayTatThongBao=!nm.areNotificationsEnabled() || nm.getNotificationChannel(DichVuKeHoach.KENH_MOI)?.importance==NotificationManager.IMPORTANCE_NONE
+    }
+    override fun onPause(){PhienLamViec.appDangMo=false;super.onPause()}
     // Generic keyboard-wedge scanner; configure hardware to send ENTER suffix.
     override fun dispatchKeyEvent(event:KeyEvent):Boolean {
         if(model.screen.startsWith("B4-") || (model.screen=="11" && model.pending?.s("kind")=="EXPORT")){
@@ -125,12 +143,39 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 @Composable private fun CatDay(m:AppModel){
     BackHandler(m.screen!="01" || m.passwordOpen){if(m.passwordOpen&&!m.busy)m.passwordOpen=false else m.back()}
     LaunchedEffect(m.screen){if(m.screen=="02")m.vaoManChinh()}
+    XinQuyen(m)
     Surface(Modifier.fillMaxSize(),color=Bg){Box(Modifier.fillMaxSize()){key(m.screen){when(m.screen){"01"->Login(m);"02"->Home(m);"03"->Worklist(m);"04"->Scan(m);"05"->ScanResult(m);"06"->Whole(m);"07A","07B"->Markers(m);"08","09"->Cut(m);"11"->Recovery(m);"12A"->Excel(m);"12B"->Planning(m);"B4-01"->ExportMain(m);"B4-02"->ExportReview(m);"KK-03"->KiemKeQuet(m);"KK-05","KK-06"->KiemKeMoc(m);"KK-10"->KiemKeSoLuong(m);"KK-12"->KiemKeKhongThay(m);"KK-08"->KiemKeDanhSach(m);"KK-09"->KiemKeChiTiet(m);else->Text("Màn hình không khả dụng")}};if(m.passwordOpen)PasswordDialog(m);m.thongBaoNoi?.let{HienThongBaoNoi(it,m)}}}
 }
-/** Thông báo nổi tự tắt: xanh khoảng 1,5 giây, cam và đỏ khoảng 3 giây, không có nút OK. */
+/** Sau đăng nhập: xin quyền thông báo (Android 13+), rồi xin chạy nền không hạn chế pin — thiếu quyền pin thì tắt màn hình là mất nhịp 3 phút. */
+@Composable private fun XinQuyen(m:AppModel){
+    val c=LocalContext.current
+    val pin=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){}
+    fun xinPin(){if(!c.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(c.packageName))try{pin.launch(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,Uri.parse("package:${c.packageName}")))}catch(_:ActivityNotFoundException){}}
+    val thongBao=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){xinPin()}
+    LaunchedEffect(m.user!=null){if(m.user!=null){if(Build.VERSION.SDK_INT>=33 && ContextCompat.checkSelfPermission(c,Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)thongBao.launch(Manifest.permission.POST_NOTIFICATIONS) else xinPin()}}
+}
+@Composable private fun TheMayTatThongBao(c:Context=LocalContext.current){
+    Column(Modifier.fillMaxWidth().background(Color(0xFFFFF4E5),RoundedCornerShape(12.dp)).border(1.dp,Color(0xFFF5C07A),RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Text("Máy đang tắt thông báo",fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFF8A4B00));Text("Bạn sẽ không nghe báo khi có kế hoạch mới.",fontSize=13.sp,color=Color(0xFF6B3B00))
+        Button(onClick={c.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,c.packageName))},modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),shape=RoundedCornerShape(8.dp),colors=ButtonDefaults.buttonColors(containerColor=Orange)){Text("BẬT THÔNG BÁO",fontWeight=FontWeight.SemiBold)}
+    }
+}
+@Composable private fun KeHoachChuaNhan(m:AppModel){
+    val ds=m.theoDoi.chuaNhan;var het by remember{mutableStateOf(false)}
+    if(ds.isEmpty())return
+    Column(Modifier.fillMaxWidth().background(Pale,RoundedCornerShape(12.dp)).border(1.dp,Blue,RoundedCornerShape(12.dp)).padding(12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Heading("Kế hoạch mới chưa nhận (${ds.size})")
+        (if(het)ds else ds.take(3)).forEach{k->Row(Modifier.fillMaxWidth().background(Color.White,RoundedCornerShape(8.dp)).border(1.dp,Line,RoundedCornerShape(8.dp)).padding(start=12.dp,top=8.dp,end=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){Heading(k.ma);if(k.khach.isNotBlank())Small(k.khach);Small(listOf("${k.soMatHang} mặt hàng",chuLap(k.lapLuc,System.currentTimeMillis())).filter{it.isNotEmpty()}.joinToString(" · "))}
+            Button(onClick={m.xemKeHoach(k.id)},enabled=!m.busy,modifier=Modifier.heightIn(min=48.dp),shape=RoundedCornerShape(8.dp)){Text("XEM",fontWeight=FontWeight.SemiBold)}
+        }}
+        if(!het && ds.size>3)TextButton(onClick={het=true},modifier=Modifier.fillMaxWidth()){Text("Xem thêm ${ds.size-3} kế hoạch")}
+    }
+}
+/** Thông báo nổi tự tắt: xanh lá khoảng 1,5 giây, cam, đỏ và xanh dương khoảng 3 giây, không có nút OK. */
 @Composable private fun BoxScope.HienThongBaoNoi(t:ThongBaoNoi,m:AppModel){
     LaunchedEffect(t.ma){kotlinx.coroutines.delay(if(t.muc==MucBao.OK)1500L else 3000L);m.tatThongBaoNoi(t.ma)}
-    Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start=16.dp,end=16.dp,top=72.dp).fillMaxWidth().shadow(8.dp,RoundedCornerShape(10.dp)).background(when(t.muc){MucBao.OK->Color(0xFF146C43);MucBao.CANH->Orange;MucBao.LOI->Red},RoundedCornerShape(10.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    Row(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(start=16.dp,end=16.dp,top=72.dp).fillMaxWidth().shadow(8.dp,RoundedCornerShape(10.dp)).background(when(t.muc){MucBao.OK->Color(0xFF146C43);MucBao.CANH->Orange;MucBao.LOI->Red;MucBao.TIN->Color(0xFF0A58CA)},RoundedCornerShape(10.dp)).padding(horizontal=14.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         Box(Modifier.size(26.dp).border(2.dp,Color.White,CircleShape),contentAlignment=Alignment.Center){Text(if(t.muc==MucBao.OK)"✓" else "!",color=Color.White,fontWeight=FontWeight.Bold,fontSize=15.sp)}
         Column(verticalArrangement=Arrangement.spacedBy(2.dp)){Text(t.tieuDe,color=Color.White,fontWeight=FontWeight.SemiBold,fontSize=15.sp);if(t.noiDung.isNotBlank())Text(t.noiDung,color=Color.White,fontSize=13.sp)}
     }
@@ -144,10 +189,12 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
         Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};Spacer(Modifier.weight(1f))}
         return@Frame
     }
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3)};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};if(m.exporter)Box(Modifier.weight(1f)){HomeTile("Xác nhận xuất kho","Quét QR xuất hàng",!m.busy,m::openB4)}else Spacer(Modifier.weight(1f))}}}
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.weight(1f)){HomeTile("Thực hiện kế hoạch","Cắt/lấy dây",!m.busy,m::openB3);m.theoDoi.chuaNhan.size.let{n->if(n>0)Box(Modifier.align(Alignment.TopEnd).padding(10.dp).heightIn(min=26.dp).widthIn(min=26.dp).background(Red,CircleShape).padding(horizontal=7.dp),contentAlignment=Alignment.Center){Text("$n",color=Color.White,fontSize=14.sp,fontWeight=FontWeight.Bold)}}};Box(Modifier.weight(1f)){HomeTile("Lập kế hoạch","Theo phân quyền",!m.busy && m.planner,m::openPlanning)}};Row{Box(Modifier.weight(1f)){HomeTile("Đổi mật khẩu","Tài khoản cá nhân",!m.busy){m.passwordOpen=true}};if(m.exporter)Box(Modifier.weight(1f)){HomeTile("Xác nhận xuất kho","Quét QR xuất hàng",!m.busy,m::openB4)}else Spacer(Modifier.weight(1f))}}}
 @Composable private fun HomeTile(title:String,sub:String,enabled:Boolean,onClick:()->Unit){Column(Modifier.fillMaxWidth().heightIn(min=112.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).clickable(enabled=enabled,onClick=onClick).padding(12.dp),verticalArrangement=Arrangement.Center){Heading(title);Small(sub)}}
 @Composable private fun PasswordDialog(m:AppModel){var old by remember{mutableStateOf("")};var new by remember{mutableStateOf("")};var again by remember{mutableStateOf("")};AlertDialog(onDismissRequest={if(!m.busy)m.passwordOpen=false},title={Heading("Đổi mật khẩu")},text={Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){Small("Mật khẩu mới từ 8 ký tự, tối đa 72 byte, khác mật khẩu hiện tại.");Field("Mật khẩu hiện tại",old,{old=it},!m.busy,password=true);Field("Mật khẩu mới",new,{new=it},!m.busy,password=true);Field("Nhập lại mật khẩu mới",again,{again=it},!m.busy,password=true);Notice(m)}},confirmButton={TextButton(onClick={m.password(old,new,again)},enabled=!m.busy){Text("Lưu mật khẩu")}},dismissButton={TextButton(onClick={m.passwordOpen=false},enabled=!m.busy){Text("Hủy")}})}
 @Composable private fun Worklist(m:AppModel){Frame(m,"Cắt/lấy dây",account=true,footer={Row(verticalAlignment=Alignment.CenterVertically){Switch(m.continuous,{m.continuous=it},enabled=!m.busy);Spacer(Modifier.width(8.dp));Text("Quét liên tiếp")};Primary("QUÉT QR",m.scanAllowed,action=m::openScan)}){
+    if(m.mayTatThongBao)TheMayTatThongBao()
+    KeHoachChuaNhan(m)
     Panel{PlanPicker(m);Secondary("TÌM TOÀN BỘ KẾ HOẠCH",!m.busy){m.choosePlan(null)}}
     Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){FilterChip(selected=m.section=="pending",onClick={m.chooseSection("pending")},label={Text("Chưa/Đang")},enabled=!m.busy&&m.scopeChosen);FilterChip(selected=m.section=="completed",onClick={m.chooseSection("completed")},label={Text("Đã thực hiện")},enabled=!m.busy&&m.scopeChosen)}
     if(m.scopeChosen && m.worklist.isEmpty()&&!m.busy)Small("Không có công việc trong phạm vi đã chọn.")

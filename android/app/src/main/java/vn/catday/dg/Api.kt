@@ -21,7 +21,7 @@ class Api(endpoint: String) {
     val base = endpoint.trimEnd('/')
     private val root by lazy { base.toHttpUrl().also { require(it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.query == null && it.fragment == null) } }
     private val cookies = mutableListOf<Cookie>()
-    private var csrf = ""
+    @Volatile private var csrf = ""
     private val client = OkHttpClient.Builder().cookieJar(object: CookieJar {
         override fun saveFromResponse(url: HttpUrl, received: List<Cookie>) {
             synchronized(cookies) { received.forEach { c -> cookies.removeAll { it.name == c.name && it.domain == c.domain && it.path == c.path }; if(c.expiresAt > System.currentTimeMillis()) cookies.add(c) } }
@@ -29,7 +29,8 @@ class Api(endpoint: String) {
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(cookies) { cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) } }
     }).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .connectTimeout(12,TimeUnit.SECONDS).readTimeout(40,TimeUnit.SECONDS).writeTimeout(40,TimeUnit.SECONDS).callTimeout(60,TimeUnit.SECONDS).build()
-    fun clear() { synchronized(cookies){cookies.clear()}; csrf="" }
+    /** Hủy cả yêu cầu nền đang chạy, để phản hồi về muộn không ghi cookie của phiên cũ đè lên phiên mới. */
+    fun clear() { client.dispatcher.cancelAll(); synchronized(cookies){cookies.clear()}; csrf="" }
     fun call(path: String, data: JSONObject?=null, query: Map<String,String> = emptyMap(), multipart: RequestBody?=null): JSONObject {
         val u = root.newBuilder().apply { path.trim('/').split('/').forEach { addPathSegment(it) }; query.forEach { (k,v)->addQueryParameter(k,v) } }.build()
         val b = Request.Builder().url(u).header("Accept","application/json").header("Cache-Control","no-store")

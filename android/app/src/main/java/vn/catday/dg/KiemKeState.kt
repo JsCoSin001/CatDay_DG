@@ -5,8 +5,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Mức thông báo nổi của kiểm kê (mô phỏng bản 6): xanh 1,5 giây; cam và đỏ 3 giây. */
-enum class MucBao { OK, CANH, LOI }
+/** Mức thông báo nổi (mô phỏng kiểm kê bản 6): xanh lá 1,5 giây; cam, đỏ và xanh dương (kế hoạch mới) 3 giây. */
+enum class MucBao { OK, CANH, LOI, TIN }
 data class BaoKK(val muc:MucBao,val tieuDe:String,val noiDung:String)
 
 private const val SO_LON_NHAT=2147483647L

@@ -3,13 +3,17 @@
 namespace App\Repositories\B3;
 
 use App\Support\B3\B3Exception;
+use App\Support\B3\B3Transaction;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class PlanRepository
 {
-    public function activeIncompletePlans(int $userId, ?string $search = null): array
+    /** Kế hoạch đang hoạt động, giao cho người này và còn việc chưa làm. */
+    private function conViec(int $userId): Builder
     {
-        $q = DB::table('KeHoach as K')->where('K.TrangThai','ACTIVE')
+        return DB::table('KeHoach as K')->where('K.TrangThai','ACTIVE')
             ->where('K.Users_id', $userId)
             ->whereExists(function($x){
                 $x->selectRaw('1')->from('KeHoachHang as KH')->whereColumn('KH.KeHoach_ID','K.id')
@@ -23,10 +27,56 @@ class PlanRepository
                             ->whereColumn('N.KeHoachHang_ID','KH.id')->whereNull('LS.id');});
                     });
             });
+    }
+
+    public function activeIncompletePlans(int $userId, ?string $search = null): array
+    {
+        $q = $this->conViec($userId);
         if($search!==null && trim($search)!=='') $q->where('K.MaKeHoach','like','%'.trim($search).'%');
         return $q->orderByDesc('K.NgayKeHoach')->orderByDesc('K.id')
             ->select('K.id','K.MaKeHoach','K.NgayKeHoach')->get()
             ->map(fn($p)=>['id'=>(int)$p->id,'ma_ke_hoach'=>$p->MaKeHoach,'ngay'=>$p->NgayKeHoach])->all();
+    }
+
+    /** Kế hoạch còn việc mà người cắt chưa mở xem trên Android, cũ trước mới sau. */
+    public function chuaNhan(int $userId): array
+    {
+        return $this->conViec($userId)
+            ->whereNotExists(fn($x)=>$x->selectRaw('1')->from('KeHoachDaNhan as DN')->whereColumn('DN.KeHoach_ID','K.id')->whereColumn('DN.Users_id','K.Users_id'))
+            ->orderBy('K.id')
+            ->select('K.id','K.MaKeHoach','K.NguoiNhan','K.DateInsert')
+            ->selectRaw('(SELECT COUNT(*) FROM KeHoachHang H WHERE H.KeHoach_ID=K.id) as so_mat_hang')->get()
+            ->map(fn($p)=>['id'=>(int)$p->id,'ma_ke_hoach'=>$p->MaKeHoach,'khach_hang'=>(string)$p->NguoiNhan,'so_mat_hang'=>(int)$p->so_mat_hang,
+                // DateInsert do CURRENT_TIMESTAMP ghi (cả C# và Laravel) nên là giờ UTC.
+                'lap_luc'=>preg_match('/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/',(string)$p->DateInsert,$m)?"{$m[1]}T{$m[2]}Z":null])->all();
+    }
+
+    /** Ghi "đã nhận"; gọi lại vẫn một dòng và giữ giờ đầu tiên. */
+    public function ghiDaNhan(int $planId, int $userId): void
+    {
+        app(B3Transaction::class)->run(function () use ($planId, $userId) {
+            if (!$this->isActive($planId, $userId)) {
+                throw B3Exception::make('PLAN_NOT_ASSIGNED', 'Kế hoạch không còn giao cho bạn.', 409);
+            }
+            DB::table('KeHoachDaNhan')->insertOrIgnore(['KeHoach_ID' => $planId, 'Users_id' => $userId, 'ThoiGianNhan' => gmdate('Y-m-d\TH:i:s\Z')]);
+        });
+    }
+
+    /**
+     * Giờ được thông báo, tính bằng phút trong ngày (giờ Việt Nam); null là không giới hạn.
+     * Đọc ConfigApp mỗi lần hỏi để đổi giờ không phải khởi động lại máy chủ.
+     */
+    public function gioBao(): ?array
+    {
+        $v = trim((string) DB::table('ConfigApp')->where('Ten', 'Notice_time')->value('GiaTri'));
+        if ($v === '') return null;
+        if (preg_match('/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/', $v, $m)) {
+            [$tu, $den] = [$m[1] * 60 + $m[2], $m[3] * 60 + $m[4]];
+            if ($m[2] < 60 && $m[4] < 60 && $tu < 1440 && $den <= 1440 && $tu !== $den) return ['tu' => $tu, 'den' => $den];
+        }
+        // Thà báo ngoài giờ còn hơn mất thông báo.
+        Log::warning('Notice_time sai định dạng, không giới hạn giờ thông báo', ['gia_tri' => $v]);
+        return null;
     }
 
     /** All active plans, including fully completed ones, for the persistent worklist. */

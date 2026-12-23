@@ -5,6 +5,7 @@ namespace App\Http\Controllers\B3;
 use App\Http\Controllers\Controller;
 use App\Repositories\B3\PlanRepository;
 use App\Repositories\B3\WorklistPageRepository;
+use App\Repositories\KiemKe\KiemKeRepository;
 use App\Services\B3\PlanWorklistService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -65,6 +66,24 @@ class PlanController extends Controller
             $rows = array_merge($rows, $this->worklist->project($state));
         }
         return response()->json(['success' => true, 'rows' => $rows]);
+    }
+
+    /** App Android hỏi định kỳ; đang kiểm kê thì giữ lại, tắt kiểm kê mới báo. */
+    public function chuaNhan(Request $request, KiemKeRepository $kiemKe): JsonResponse
+    {
+        $dangKiemKe = $kiemKe->coBat() && $kiemKe->dotDangKiem() !== null;
+        return response()->json([
+            'success' => true,
+            'dang_kiem_ke' => $dangKiemKe,
+            'gio_bao' => $this->plans->gioBao(),
+            'ke_hoach' => $dangKiemKe ? [] : $this->plans->chuaNhan((int) $request->user()->getAuthIdentifier()),
+        ]);
+    }
+
+    public function daNhan(Request $request, int $id): JsonResponse
+    {
+        $this->plans->ghiDaNhan($id, (int) $request->user()->getAuthIdentifier());
+        return response()->json(['success' => true]);
     }
 
     private function page(Request $request, int $userId, ?int $planId): JsonResponse

@@ -37,7 +37,7 @@ class MaterialDraft(val row: JSONObject, stock: JSONObject) {
 /** Thông báo nổi tự tắt (xanh = thành công, cam = cảnh báo, đỏ = bị từ chối); ma để biết thông báo nào đang hiện. */
 data class ThongBaoNoi(val tieuDe:String,val noiDung:String,val tot:Boolean,val ma:Long,val muc:MucBao=if(tot)MucBao.OK else MucBao.LOI)
 class AppModel(app: Application): AndroidViewModel(app) {
-    private val api = Api(BuildConfig.SERVER_URL)
+    private val api = PhienLamViec.api
     private val journal = Journal(app)
     var screen by mutableStateOf("01"); private set
     var busy by mutableStateOf(false); private set
@@ -118,14 +118,18 @@ class AppModel(app: Application): AndroidViewModel(app) {
         viewModelScope.launch {
             try { block() } catch(e:Exception){
                 if(e is kotlinx.coroutines.CancellationException) throw e
-                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { api.clear(); user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
+                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { PhienLamViec.ketThuc(getApplication()); user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
                 notice(if(e is ApiError || e is IllegalArgumentException) e.message.orEmpty() else "Không thể xử lý yêu cầu. Kiểm tra kết nối hoặc liên hệ quản trị.")
-            } finally { busy=false }
+            } finally { busy=false; choXem?.let{xemKeHoach(it)} }
         }
     }
     fun login(name:String,password:String)=run {
         require(name.isNotBlank() && password.isNotEmpty()){ "Vui lòng nhập tài khoản và mật khẩu." }
         user=withContext(Dispatchers.IO){api.login(name.trim(),password)}
+        PhienLamViec.dangNhap(getApplication(),user!!)
+        vaoManDauTien()
+    }
+    private suspend fun vaoManDauTien(){
         resetScope();clearPlanning();resetB4();resetKK();b3TuManChinh=false
         if(pending!=null || journalFault){ show("11");notice("Có giao dịch chưa xác minh. Vui lòng kiểm tra trước khi tiếp tục.") }
         else {
@@ -136,7 +140,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         }
     }
     fun logout()=run {
-        try {request("logout",obj())} finally {api.clear();user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
+        try {request("logout",obj())} finally {PhienLamViec.ketThuc(getApplication());choXem=null;user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
     }
     fun password(old:String,new:String,again:String)=run {
         require(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
@@ -158,7 +162,25 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val path=planId?.let{"api/b3/plans/$it/worklist"}?:"api/b3/worklist"
         val j=request(path,query=mapOf("section" to section,"page" to page.toString()));worklist=j.items("rows");page=j.optInt("page",1);lastPage=j.optInt("last_page",1);count=j.optInt("total",0)
     }
-    fun choosePlan(id:Long?)=run{scopeChosen=false;worklist=emptyList();planId=id;section="pending";page=1;scopeChosen=true;try{loadWorklist()}catch(e:Exception){scopeChosen=false;throw e}}
+    fun choosePlan(id:Long?)=run{scopeChosen=false;worklist=emptyList();planId=id;section="pending";page=1;scopeChosen=true;try{loadWorklist()}catch(e:Exception){scopeChosen=false;throw e};if(id!=null)PhienLamViec.moKeHoach(id)}
+
+    // ── Kế hoạch mới (spec 2026-12-23): mở được kế hoạch là đã nhận ──
+    var mayTatThongBao by mutableStateOf(false)
+    var theoDoi by mutableStateOf(PhienLamViec.theoDoi.value); private set
+    /** Bấm thông báo lúc app đang tải hoặc chưa đăng nhập: nhớ lại, mở ngay khi được. */
+    private var choXem:Long?=null
+    fun xemKeHoach(id:Long){
+        if(user==null || busy){choXem=id;return}
+        choXem=null
+        // Đang quét, cắt, lập kế hoạch, xuất kho hoặc kiểm kê dở: giữ nguyên màn, kế hoạch vẫn là chưa nhận.
+        if((screen!="02" && screen!="03") || theoDoi.kiemKe || pending!=null || journalFault)return
+        run{
+            if(screen=="02")b3TuManChinh=true
+            resetScope();show("03");loadPlans();planId=id;scopeChosen=true
+            try{loadWorklist()}catch(e:Exception){planId=null;scopeChosen=false;throw e}
+            PhienLamViec.moKeHoach(id)
+        }
+    }
     fun chooseSection(s:String)=run{section=s;page=1;worklist=emptyList();loadWorklist()}
     fun changePage(n:Int)=run{page=n.coerceIn(1,lastPage);worklist=emptyList();loadWorklist()}
     fun openScan(){if(scanAllowed){resetReel();show("04");clearMessage()}}
@@ -532,5 +554,13 @@ class AppModel(app: Application): AndroidViewModel(app) {
     fun back(){
         if(busy||pending!=null||journalFault)return
         clearMessage();when(screen){"02"->logout();"03"->if(planner || b3TuManChinh)show("02") else logout();"04"->show("03");"05","06","07A","07B"->{resetReel();show("04")};"08","09"->finishReel();"B4-01"->{resetB4();show("02")};"B4-02"->cancelB4Review();"12A"->show("02");"12B"->{clearPlanning();show("12A")};else->if(screen.startsWith("KK-"))backKK()}
+    }
+
+    // Để cuối lớp: chạy sau khi mọi thuộc tính ở trên đã khởi tạo.
+    init {
+        viewModelScope.launch{PhienLamViec.theoDoi.collect{theoDoi=it}}
+        viewModelScope.launch{PhienLamViec.vuaBao.collect{ds->thongBaoNoi=ThongBaoNoi("Kế hoạch mới: "+ds.joinToString(", "){it.ma},"Xem ở màn Cắt/lấy dây.",false,++maThongBao,MucBao.TIN)}}
+        // Android dựng lại màn hình trong lúc dịch vụ nền còn chạy: vào tiếp, không bắt đăng nhập lại.
+        if(PhienLamViec.conPhien){user=PhienLamViec.user;run{vaoManDauTien()}}
     }
 }
