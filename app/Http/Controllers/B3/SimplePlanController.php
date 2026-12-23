@@ -22,12 +22,6 @@ final class SimplePlanController extends Controller
         return $repo;
     }
     private function response(array $data){return response()->json(['success'=>true]+$data)->header('Cache-Control','no-store');}
-    public function page(Request $request)
-    {
-        if(!$request->user()||!$request->user()->is_active)return redirect('/');
-        if(!$this->repo()->canPlan((int)$request->user()->user_id))abort(403,'Bạn không có quyền lập kế hoạch.');
-        return response()->view('simple-plan')->header('Cache-Control','no-store');
-    }
     public function import(Request $request,ExcelOrderService $excel)
     {
         $repo=$this->authorizePlanner($request);$file=$request->file('file');

@@ -407,9 +407,12 @@ máy chủ trả 500 "Chưa xác định được kết quả" dù chưa ghi; An
 Bản bàn giao đo C# duyệt 1000 dòng khoảng 0,56 giây.
 
 **Anh chốt 23/12:** (1) không dùng trang web nữa, chỉ dùng app Android: bỏ ba đường dẫn trang `/`, `/b3`, `/b3/simple-plan` trong
-`routes/web.php` (trả 404); các API, `/login`, `/logout` giữ nguyên. File giao diện web cũ (`welcome.blade.php`, `simple-plan.blade.php`,
-`public/js/cat-day/*`, `B3PageController`, `SimplePlanController::page`) để nguyên, không còn đường vào; xóa khi anh đồng ý.
+`routes/web.php` (trả 404); các API, `/login`, `/logout` giữ nguyên.
 (2) Không chặn bản app cũ vì chưa có app nào đang chạy.
+(3) Xóa các file giao diện web cũ không còn đường vào: thư mục `resources/views` (`welcome`, `simple-plan`, `b3/worklist-table`,
+`layouts/cat-day`), `public/js/cat-day`, `public/js/qr-scanner`, `public/css/cat-day`, `public/css/qr-scanner`, `B3PageController`,
+hàm `SimplePlanController::page`, và hai test chỉ dành cho trang web (`tests/JavaScript/SimplePlanRulesTest.cjs`,
+`tests/Standalone/simple_plan_browser.py`). PHPUnit sau khi xóa vẫn 345 test, đúng 71 mục lỗi cũ.
 
 ## 8. Kiểm thử
 
