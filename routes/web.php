@@ -1,14 +1,12 @@
 <?php
 use App\Http\Controllers\AuthController;
-use App\Http\Controllers\B3\B3PageController;
 use App\Http\Controllers\B3\PlanController;
 use App\Http\Controllers\B3\ScanController;
 use App\Http\Controllers\B3\ExecutionController;
 use App\Http\Controllers\B3\SimplePlanController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', B3PageController::class)->name('b3.page');
-Route::get('/b3', B3PageController::class)->name('b3.page.explicit');
+// Anh chốt 23/12: không dùng trang web B3/B2 nữa, chỉ app Android gọi các API dưới đây.
 Route::post('/login',[AuthController::class,'login'])->middleware('throttle:10,1');
 Route::post('/logout',[AuthController::class,'logout'])->middleware('auth');
 Route::post('/api/account/password', [AuthController::class, 'changePassword'])
@@ -26,7 +24,6 @@ Route::middleware(['b3.request-id','auth','active.user'])->group(function(){
 });
 
 // Create-only planning: independent of the existing execution/ownership endpoints.
-Route::get('/b3/simple-plan',[SimplePlanController::class,'page'])->name('b3.simple-plan');
 Route::prefix('/api/b3/simple-plan')->middleware(['b3.request-id','auth','active.user'])->group(function(){
     Route::post('/import',[SimplePlanController::class,'import'])->middleware('throttle:20,1');
     Route::post('/status',[SimplePlanController::class,'status']);

@@ -384,6 +384,33 @@ Mọi lần ghi dùng `B3Transaction` (`BEGIN IMMEDIATE`) trên cùng một kế
 (bản bàn giao mục 5) không áp dụng cho Laravel vì Laravel không có hoàn tác. Máy chủ không chặn B2/B3/B4 khi cờ kiểm kê bật, giống C#
 (`KiemKeKhoGuard` chỉ chặn ở giao diện, không chặn trong lớp `*_DB`); Android ẩn các chức năng này khi cờ bật (đợt 6).
 
+### 7.8. Đợt 8 — điều kiện trước khi chạy thật (bổ sung 23/12)
+
+Đối chiếu mục 8 của bản bàn giao C#:
+
+| Cổng | Kết quả |
+|---|---|
+| 1. Công thức tồn có dấu | Xong ở đợt 1–4. |
+| 2. Migration và `AppVersion` | Laravel/Android không đọc `AppVersion` (chỉ C# `MainForm` so với phiên bản của mình). Khi triển khai: áp `Migration_B4_20261208.sql`, `Migration_KiemKe_20261217.sql`, `Migration_KiemKe_Duyet_20261219.sql` (chạy `KIEM_TRA_SCHEMA_*` trước), đặt `AppVersion` theo bản C# mới, triển khai máy chủ và APK cùng lúc. |
+| 3. Mốc đã kiểm kê, B4 tồn hiệu lực | Laravel không có hoàn tác B3; B4 tồn hiệu lực xong ở đợt 4; xử lý tem anh bỏ khỏi phạm vi. |
+| 4. Rà đường ghi (AD06) | Xong ở đợt 7 (mục 7.7). |
+| 5. Khóa ghi khi C# duyệt | Đo trên bản sao 22/12 (mục dưới). |
+| 6. Nghiệm thu bản sao, thiết bị, máy in, tem | Phần máy chủ đạt trên bản sao (mục dưới); thiết bị, POS, máy in, tem để sau khi có POS (anh dặn 22/12). |
+
+**Thử trên bản sao** `real-b4-test - Copy.db` đã áp hai migration kiểm kê (`KIEM_TRA_SCHEMA_KIEMKE` 0/12 → 12/12,
+`KIEM_TRA_SCHEMA_KIEMKE_DUYET` 0/7 → 7/7, `foreign_key_check` 0 dòng, `integrity_check` ok), máy chủ chạy với `DB_DATABASE` trỏ bản sao,
+gọi HTTP như app: đăng nhập đúng/sai; B3 lấy nguyên 1 cuộn, cắt từ cuộn chẵn 100 m rồi cắt tiếp 150 m (mốc 600 → 500 → 350);
+B4 xác nhận xuất, lần 2 bị `EXPORT_ALREADY_DONE`; kiểm kê quét và lưu cuộn lẻ. Mỗi lần ghi khoảng 50–90 ms.
+**Khóa ghi:** một tiến trình khác giữ `BEGIN IMMEDIATE` 0,6 / 3 / 7 giây → lần ghi kiểm kê chờ rồi ghi được; 17 giây → `DATABASE_BUSY` (503)
+sau khoảng 15 giây (busy_timeout 5 giây × 3 lần). Giữ `BEGIN EXCLUSIVE` quá 5 giây → lần đọc phiên đăng nhập lỗi trước khi vào giao dịch,
+máy chủ trả 500 "Chưa xác định được kết quả" dù chưa ghi; Android coi là chưa biết kết quả và bắt kiểm tra lại, nên an toàn.
+Bản bàn giao đo C# duyệt 1000 dòng khoảng 0,56 giây.
+
+**Anh chốt 23/12:** (1) không dùng trang web nữa, chỉ dùng app Android: bỏ ba đường dẫn trang `/`, `/b3`, `/b3/simple-plan` trong
+`routes/web.php` (trả 404); các API, `/login`, `/logout` giữ nguyên. File giao diện web cũ (`welcome.blade.php`, `simple-plan.blade.php`,
+`public/js/cat-day/*`, `B3PageController`, `SimplePlanController::page`) để nguyên, không còn đường vào; xóa khi anh đồng ý.
+(2) Không chặn bản app cũ vì chưa có app nào đang chạy.
+
 ## 8. Kiểm thử
 
 Test viết trước (TDD), chạy PHPUnit trên SQLite `:memory:` theo `phpunit.xml` và các helper schema có sẵn trong `tests/Support`.

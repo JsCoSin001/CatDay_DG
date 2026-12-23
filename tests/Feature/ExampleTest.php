@@ -8,12 +8,10 @@ use Tests\TestCase;
 class ExampleTest extends TestCase
 {
     /**
-     * A basic test example.
+     * Anh chốt 23/12: không dùng trang web nữa, chỉ app Android gọi máy chủ.
      */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_trang_chu_web_da_tat(): void
     {
-        $response = $this->get('/');
-
-        $response->assertStatus(200);
+        $this->get('/')->assertNotFound();
     }
 }

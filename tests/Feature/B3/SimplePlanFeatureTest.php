@@ -53,7 +53,6 @@ class SimplePlanFeatureTest extends TestCase
     public function test_worker_and_other_cannot_create_or_read_plans():void
     {
         $this->actingAs($this->user(2))->getJson('/api/b3/session')->assertOk()->assertJsonPath('user.can_simple_plan',false);
-        $this->get('/b3/simple-plan')->assertForbidden();
         foreach(['import','status','details','inventory','save'] as $endpoint)$this->postJson('/api/b3/simple-plan/'.$endpoint,[])->assertForbidden()->assertJsonPath('error_code','PLAN_FORBIDDEN');
     }
     public function test_real_upload_and_save_are_readable_by_existing_worker_plan_api():void
@@ -61,7 +60,6 @@ class SimplePlanFeatureTest extends TestCase
         if(!class_exists(ZipArchive::class)||!class_exists(\DOMDocument::class))$this->markTestSkipped('PHP zip/dom required.');
         $this->actingAs($this->user(1));
         $this->getJson('/api/b3/session')->assertOk()->assertJsonPath('user.can_simple_plan',true);
-        $this->get('/b3/simple-plan')->assertOk()->assertSee('Cuộn chẵn')->assertSee('Cuộn lẻ');
         $file=$this->makeExcel();
         try{$import=$this->withHeader('Accept','application/json')->post('/api/b3/simple-plan/import',['file'=>new UploadedFile($file,'test.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',null,true)])->assertOk();}
         finally{@unlink($file);}

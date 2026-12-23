@@ -2,4 +2,11 @@
 namespace Tests\Feature\B3;
 use Tests\TestCase;
 class B3PageTest extends TestCase
-{public function test_page_contains_real_b3_shell_without_mock_controls():void{$r=$this->get('/')->assertOk();$r->assertSee('Tình trạng');$r->assertDontSee('Tình huống mock');$r->assertDontSee('Ghi nhớ đăng nhập');$r->assertSee('b3-api.js',false);$r->assertSee('b3-state.js',false);}}
+{
+    /** Anh chốt 23/12: tắt trang web B3/B2, chỉ còn API cho app Android. */
+    public function test_trang_web_b3_va_b2_da_tat():void
+    {
+        foreach(['/','/b3','/b3/simple-plan'] as $duongDan)$this->get($duongDan)->assertNotFound();
+        $this->getJson('/api/b3/session')->assertUnauthorized();
+    }
+}
