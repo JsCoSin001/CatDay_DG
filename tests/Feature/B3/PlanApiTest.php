@@ -9,7 +9,7 @@ use Tests\TestCase;
 class PlanApiTest extends TestCase
 {
     use CreatesFactoryFlowSchema;
-    protected function setUp(): void { parent::setUp(); $this->createFactoryFlowSchema(); DB::table('users')->insert(['user_id'=>1,'username'=>'u','password_hash'=>'x','is_active'=>1]); DB::table('DanhSachMaSP')->insert([['id'=>1,'Ten'=>'SP A','Ma'=>'A'],['id'=>2,'Ten'=>'SP B','Ma'=>'B']]); }
+    protected function setUp(): void { parent::setUp(); $this->createFactoryFlowSchema(); DB::connection()->getPdo()->exec(file_get_contents(base_path("database/sql/Migration_B4_20261208.sql"))); DB::table('users')->insert(['user_id'=>1,'username'=>'u','password_hash'=>'x','is_active'=>1]); DB::table('DanhSachMaSP')->insert([['id'=>1,'Ten'=>'SP A','Ma'=>'A'],['id'=>2,'Ten'=>'SP B','Ma'=>'B']]); }
     private function user(): User { return User::query()->findOrFail(1); }
 
     public static function lotCases(): array

@@ -23,7 +23,8 @@ class WorklistPageRepository
             : 'progress_rank, ten_san_pham COLLATE b3_product, ma_ke_hoach COLLATE b3_plan, row_kind, row_id';
         $details = $completed
             ? 'D.MaQuetThucTe AS lot, D.SoDauTruoc AS before_start, D.SoCuoiTruoc AS before_end,
-               D.SoDauCat AS cut_start, D.SoCuoiCat AS cut_end, D.SoDauSau AS after_start, D.SoCuoiSau AS after_end'
+               D.SoDauCat AS cut_start, D.SoCuoiCat AS cut_end, D.SoDauSau AS after_start, D.SoCuoiSau AS after_end,
+               D.FlgXuatKho AS da_xuat'
             : 'D.MaCuon AS lot, D.SoDau AS before_start, D.SoCuoi AS before_end,
                NULL AS cut_start, NULL AS cut_end, NULL AS after_start, NULL AS after_end';
         $join = $completed ? 'LichSuCat AS D ON D.id = R.history_id' : 'TonCuonLe AS D ON D.id = R.partial_id';
@@ -131,6 +132,9 @@ class WorklistPageRepository
             'so_truoc_cat' => $this->pair($row->before_start, $row->before_end),
             'so_da_cat' => $this->pair($row->cut_start, $row->cut_end),
             'so_con_lai' => $this->pair($row->after_start, $row->after_end),
+            // Để app in lại tem đoạn đã cắt; lấy nguyên cuộn và việc chưa làm thì để trống.
+            'history_id' => $row->history_id === null ? null : (int) $row->history_id,
+            'da_xuat' => (int) ($row->da_xuat ?? 0) === 1,
         ];
     }
 

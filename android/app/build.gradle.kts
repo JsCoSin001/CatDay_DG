@@ -5,6 +5,8 @@ plugins {
 }
 val endpoint = providers.gradleProperty("CATDAY_SERVER_URL").orElse("").get().trim().trimEnd('/')
 require(endpoint.isEmpty() || (endpoint.startsWith("https://") && !endpoint.contains('"') && !endpoint.contains('\\'))) { "CATDAY_SERVER_URL must use HTTPS" }
+// Thử in khi chưa có máy iMin: app coi như có đầu in và lưu ảnh tem vào thư mục của app (xem MayInThu).
+val mayInThu = providers.gradleProperty("CATDAY_MAY_IN_THU").orElse("false").get().toBoolean()
 android {
     namespace = "vn.catday.dg"
     compileSdk = 35
@@ -15,6 +17,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-alpha"
         buildConfigField("String", "SERVER_URL", "\"$endpoint\"")
+        buildConfigField("boolean", "MAY_IN_THU", "$mayInThu")
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
@@ -36,6 +39,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.4.1")
     implementation("androidx.camera:camera-view:1.4.1")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.zxing:core:3.5.3") // tạo mã QR trên tem
+    implementation("com.github.iminsoftware:IminPrinterLibrary:V2.0.0.18") // máy in iMin
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

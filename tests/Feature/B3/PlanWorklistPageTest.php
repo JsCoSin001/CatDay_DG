@@ -15,6 +15,8 @@ class PlanWorklistPageTest extends TestCase
     {
         parent::setUp();
         $this->createFactoryFlowSchema();
+        // Danh sách đã thực hiện đọc cờ xuất kho của B4.
+        DB::connection()->getPdo()->exec(file_get_contents(base_path('database/sql/Migration_B4_20261208.sql')));
         DB::table('users')->insert(['user_id' => 58, 'username' => 'CatDay1', 'password_hash' => 'x', 'is_active' => 1]);
         DB::table('DanhSachMaSP')->insert(['id' => 1, 'Ten' => 'Dây điện', 'Ma' => 'D']);
         $this->actingAs(User::query()->findOrFail(58));

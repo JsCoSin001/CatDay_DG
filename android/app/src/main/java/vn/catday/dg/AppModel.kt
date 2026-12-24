@@ -62,8 +62,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var b4Generation by mutableStateOf(0L); private set
     val b4ScanAllowed get()=screen=="B4-01" && exporter && b4.canScan && !busy && pending==null && !journalFault && !b4SearchFocused
     val b4ConfirmAllowed get()=screen=="B4-02" && exporter && b4.canConfirm && !busy && pending==null && !journalFault
-    var cutLabels by mutableStateOf<List<LabelPayload>>(emptyList()); private set
-    var cutLabelError by mutableStateOf(false); private set
+    private var cutLabelError=false
     private fun resetB4(){b4=B4State();b4Plans=emptyList();goiYB4("");b4SearchFocused=false;b4Generation++}
     val planner get() = user?.optBoolean("can_simple_plan") == true
     var plans by mutableStateOf<List<JSONObject>>(emptyList()); private set
@@ -129,7 +128,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         viewModelScope.launch {
             try { block() } catch(e:Exception){
                 if(e is kotlinx.coroutines.CancellationException) throw e
-                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { PhienLamViec.ketThuc(getApplication()); user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
+                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { PhienLamViec.ketThuc(getApplication()); hangIn?.xoa(); user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
                 notice(if(e is ApiError || e is IllegalArgumentException) e.message.orEmpty() else "Không thể xử lý yêu cầu. Kiểm tra kết nối hoặc liên hệ quản trị.")
             } finally { busy=false; choXem?.let{xemKeHoach(it)} }
         }
@@ -154,7 +153,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val dangLamDo get()=screen in setOf("05","06","07A","07B","08","09","12B","B4-02","KK-05","KK-06","KK-10","KK-12")
     val doiMatKhauDuoc get()=pending==null && !journalFault && !dangLamDo
     fun logout()=run {
-        try {request("logout",obj())} finally {PhienLamViec.ketThuc(getApplication());choXem=null;user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
+        try {request("logout",obj())} finally {PhienLamViec.ketThuc(getApplication());hangIn?.xoa();choXem=null;user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
     }
     fun password(old:String,new:String,again:String)=run {
         require(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
@@ -164,7 +163,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val r=request("api/account/password",obj("current_password" to old,"new_password" to new,"new_password_confirmation" to again));passwordOpen=false;clearPlanning();notice(r.s("message"),true)
     }
     private fun resetScope(){planId=null;scopeChosen=false;plans=emptyList();worklist=emptyList();section="pending";page=1;lastPage=1;count=0;resetReel()}
-    private fun resetReel(){cutLabels=emptyList();cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
+    private fun resetReel(){temCuon=null;cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
     private fun clearPlanning(){imported=null;importToken="";workers=emptyList();workerId=null;suffix="";note="";minimum=1;existing=emptyList();existingDetails=emptyList();acknowledged=false;existingOpen=false;materialNumber=null;drafts.clear();confirmPlan=false}
     private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1")).items("plans")}
     /** Vào B3 từ màn chính thì quay lại về màn chính, kể cả người không lập kế hoạch (anh Bill chốt 22/12). */
@@ -273,17 +272,51 @@ class AppModel(app: Application): AndroidViewModel(app) {
         // Cuộn lẻ: tuyệt đối không gửi thông số điều chỉnh, kể cả lần cắt liên tục.
         if(!isPartial){body.put("end_value",m.end);body.put("direction",m.direction)}
         val r=write("CUT","api/b3/execute/cut",body)?:return@run
-        applyCut(r.o("cut_session"),body);clearPending();daXem(body.getLong("ke_hoach_id"));if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m."+if(cutLabelError)" Chưa chuẩn bị được dữ liệu tem." else "",true)
+        applyCut(r.o("cut_session"),body);clearPending();daXem(body.getLong("ke_hoach_id"));if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m."+if(cutLabelError && !coMayIn)" Chưa chuẩn bị được dữ liệu tem." else "",true)
     }
     private fun applyCut(s:JSONObject,body:JSONObject){
         require(s.s("operation_status")=="SAVED" && s.o("last_operation").s("operation_token")==body.s("operation_token")){"Chưa xác minh được giao dịch đã lưu."}
         lastCut=s.o("last_operation").getLong("cut_length");lastAfter=s.o("last_operation").getLong("end_after")
-        cutLabels=try{ s.optJSONObject("label_data")?.let{buildCutLabels(it)}.orEmpty() }catch(_:Exception){emptyList()}
-        cutLabelError=s.has("label_data") && cutLabels.isEmpty()
+        val tem=try{ s.optJSONObject("label_data")?.let{buildCutLabels(it)}.orEmpty() }catch(_:Exception){emptyList()}
+        cutLabelError=s.has("label_data") && tem.isEmpty()
         scan=obj("source" to s.o("source"),"source_version" to s.s("source_version"));context=s.o("context")
         markers=if(s.isNull("current_start") || s.isNull("current_end"))null else Rules.partialMarkers(s.getLong("current_start"),s.getLong("current_end"))
         if(s.optBoolean("active") && markers!=null){selectGroupInternal(groups.singleOrNull());show("09")}
         else{worklist=emptyList();show("03")}
+        inSauKhiCat(s,tem)
+    }
+
+    // ── In tem (spec 2026-12-24-in-tem-android): máy không có đầu in thì hangIn null và ẩn mọi phần in ──
+    private val hangIn=taoMayIn(app)?.let{HangChoIn(viewModelScope,it,::layTem,xongThe={v->if(v.trangThai==TrangThaiIn.XONG)baoNoi("Đã in lại tem","${v.ten} · ${v.phu}",true) else baoNoi("Chưa in được tem",v.loi,false)},tuChoi={_,loi->baoNoi("Không in lại được",loi,false);if(loi!=ChuIn.THIEU_DU_LIEU && screen=="03" && section=="completed")run{loadWorklist()}})}
+    val coMayIn get()=hangIn!=null
+    var temIn by mutableStateOf<List<ViecIn>>(emptyList()); private set
+    val temLoi get()=temIn.filter{it.trangThai==TrangThaiIn.LOI}
+    val temDangIn get()=temIn.firstOrNull{it.dangCho && !it.tuThe}
+    private var khoaVuaCat=""
+    val temVuaCatXong get()=if(screen=="09" && temDangIn==null)temIn.firstOrNull{it.khoa==khoaVuaCat && it.trangThai==TrangThaiIn.XONG} else null
+    /** Tem cuộn còn lại của lần cắt gần nhất, chỉ in khi rời cuộn. */
+    private var temCuon:ViecIn?=null
+    /** Chỉ gọi sau khi máy chủ xác nhận lần cắt đã lưu. */
+    private fun inSauKhiCat(s:JSONObject,tem:List<LabelPayload>){
+        val h=hangIn?:return
+        val op=s.o("last_operation");val id=op.getLong("id");val cuoi=op.getLong("end_after")
+        khoaVuaCat=ViecIn.khoaDoan(id)
+        h.tuIn(op.s("operation_token"),ViecIn(khoaVuaCat,"Đoạn $lastCut m","${cuoi+s.optLong("direction",1)*lastCut} → $cuoi",tem.firstOrNull(),id))
+        val cuon=s.o("source").optJSONObject("partial")?.optLong("id")?:0
+        h.boCuon(cuon)
+        temCuon=tem.getOrNull(1)?.let{t->ViecIn(ViecIn.khoaCuon(cuon,id),"Cuộn còn lại ${t.dai} m",t.dong.first{it.first==TemCuonDayBuilder.LOT}.second,t)}
+        if(screen=="03")inTemCuon()
+    }
+    private fun inTemCuon(){temCuon?.let{hangIn?.them(it)};temCuon=null}
+    private suspend fun layTem(lichSu:Long)=buildCutLabels(request("api/b3/cuts/$lichSu/label").o("label_data")).first()
+    fun inLai(v:ViecIn){hangIn?.inLai(v.khoa)}
+    /** Máy chủ cũ không trả history_id thì không có nút in lại. */
+    fun inLaiDuoc(r:JSONObject)=coMayIn && section=="completed" && r.optLong("history_id")>0
+    fun dangInThe(r:JSONObject)=temIn.any{it.khoa==ViecIn.khoaDoan(r.optLong("history_id")) && it.dangCho}
+    fun inLaiThe(r:JSONObject){
+        if(!inLaiDuoc(r))return
+        val a=r.optJSONArray("so_da_cat");val id=r.getLong("history_id")
+        hangIn?.them(ViecIn(ViecIn.khoaDoan(id),"Đoạn ${r.s("chieu_dai_lay")} m",if(a!=null)"${a.optString(0)} → ${a.optString(1)}" else r.s("lot"),null,id,tuThe=true))
     }
     fun recover()=run {
         require(!journalFault){"Nhật ký bị lỗi. Liên hệ quản trị, không xóa dữ liệu ứng dụng."}
@@ -305,13 +338,13 @@ class AppModel(app: Application): AndroidViewModel(app) {
                     val s=request("api/b3/cut-session",query=q+mapOf("group_id" to b.s("group_id"),"detail_id" to b.s("detail_id"),"operation_token" to b.s("operation_token"))).o("cut_session")
                     planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;applyCut(s,b);clearPending();loadPlans();if(screen=="03")loadWorklist()
                 }else{clearPending();planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;show("03");loadPlans();loadWorklist()}
-                notice("Máy chủ xác nhận giao dịch đã lưu."+if(j.s("kind")=="CUT"&&cutLabelError)" Chưa chuẩn bị được dữ liệu tem." else "",true)
+                notice("Máy chủ xác nhận giao dịch đã lưu."+if(j.s("kind")=="CUT" && cutLabelError && !coMayIn)" Chưa chuẩn bị được dữ liệu tem." else "",true)
             }
             "CANCELLED"->{clearPending();resetScope();show("03");loadPlans();notice("Giao dịch đã bị hủy tại B2. Vui lòng chọn lại kế hoạch.")}
             else->notice("Chưa tìm thấy giao dịch. Không tự động gửi lại; cần đối chiếu hiện trạng thực tế trước khi tiếp tục.")
         }
     }
-    fun finishReel()=run{require(pending==null){"Giao dịch chưa xác minh."};resetReel();show("03");worklist=emptyList();loadWorklist()}
+    fun finishReel()=run{require(pending==null){"Giao dịch chưa xác minh."};inTemCuon();resetReel();show("03");worklist=emptyList();loadWorklist()}
     fun openPlanning(){if(planner && !busy && pending==null && !journalFault){clearPlanning();show("12A")}}
     fun importExcel(uri:Uri)=run {
         require(planner){"Không có quyền lập kế hoạch."}
@@ -613,6 +646,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
 
     // Để cuối lớp: chạy sau khi mọi thuộc tính ở trên đã khởi tạo.
     init {
+        hangIn?.let{h->viewModelScope.launch{h.viec.collect{temIn=it}}}
         viewModelScope.launch{PhienLamViec.theoDoi.collect{theoDoi=it;themKeHoachMoi()}}
         viewModelScope.launch{PhienLamViec.vuaBao.collect{ds->thongBaoNoi=ThongBaoNoi("Kế hoạch mới: "+ds.joinToString(", "){it.ma},"Kéo thanh thông báo xuống rồi bấm để mở.",false,++maThongBao,MucBao.TIN)}}
         // Android dựng lại màn hình trong lúc dịch vụ nền còn chạy: vào tiếp, không bắt đăng nhập lại.

@@ -8,6 +8,8 @@ use App\Http\Requests\B3\CutSessionRequest;
 use App\Http\Requests\B3\TakeWholeReelRequest;
 use App\Services\B3\CutSessionService;
 use App\Services\B3\ExecutionService;
+use App\Services\B3\ExportLabelDataService;
+use Illuminate\Http\Request;
 
 class ExecutionController extends Controller
 {
@@ -40,5 +42,12 @@ class ExecutionController extends Controller
             $r->integer('group_id'), $r->user(), $r->input('operation_token'),
             $r->input('detail_id') !== null ? $r->integer('detail_id') : null,
         )])->header('Cache-Control', 'no-store');
+    }
+
+    /** Dữ liệu để app in lại tem một đoạn đã cắt. Chỉ đọc. */
+    public function cutLabel(Request $r, string $id, ExportLabelDataService $labels)
+    {
+        return response()->json(['success' => true, 'label_data' => $labels->forReprint((int)$id, (int)$r->user()->getAuthIdentifier())])
+            ->header('Cache-Control', 'no-store');
     }
 }
