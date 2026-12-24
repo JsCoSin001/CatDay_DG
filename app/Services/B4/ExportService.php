@@ -10,7 +10,8 @@ final class ExportService
 {
     public function __construct(private ExportRepository $repo,private ExportAccess $access,private ExportQrCodec $codec,private B3Transaction $tx) {}
     private function error(string $code,string $message,int $status=409): never {throw B3Exception::make($code,$message,$status);}
-    public function plans(string $q,int $actorId): array {return $this->tx->run(function()use($q,$actorId){$this->access->assertAllowed($actorId);return $this->repo->summaries($q);});}
+    /** Từ khóa "all" lấy toàn bộ kế hoạch còn chờ xuất. */
+    public function plans(string $q,int $actorId): array {return $this->tx->run(function()use($q,$actorId){$this->access->assertAllowed($actorId);return $this->repo->summaries($q,strcasecmp(trim($q),'all')===0);});}
     public function summary(int $planId,int $actorId): array {return $this->tx->run(function()use($planId,$actorId){$this->access->assertAllowed($actorId);return $this->repo->summary($planId);});}
     private function find(int $planId,string $raw): array
     {

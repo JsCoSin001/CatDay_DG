@@ -21,6 +21,11 @@ Kho lưu kế hoạch cho một người cắt (từ C# hoặc Android) thì má
 | 9 | Hỏi máy chủ mỗi 3 phút |
 | 10 | **Bổ sung 13:17:** kho chỉ làm việc từ 4:00 đến 22:00 |
 | 11 | **Bổ sung 14:09:** giờ thông báo lấy từ `ConfigApp`, `Ten = 'Notice_time'`, `GiaTri = '4:00-22:00'`. Đổi giờ thì sửa giá trị này, không sửa code. Không có dòng này thì không giới hạn giờ |
+| 12 | **Đổi sau khi duyệt, 23/12:** màn Cắt/lấy dây không còn khung "Kế hoạch mới chưa nhận"; kế hoạch mới chỉ báo bằng thông báo. Số đếm ở màn chính giữ nguyên |
+| 13 | **Bổ sung 24/12:** màn Cắt/lấy dây có thêm tab "KH mới" cạnh "Chưa/Đang" và "Đã thực hiện", chứa việc của các kế hoạch chưa xem; "Chưa/Đang" vẫn gồm cả kế hoạch chưa xem. Vào màn thì mặc định ở "Chưa/Đang" |
+| 14 | **24/12:** bấm mở một thẻ của kế hoạch mới, ở tab nào trong hai tab trên, là đã xem cả kế hoạch đó |
+| 15 | **24/12:** tab "KH mới" có pin số đỏ ở góc trên. Thẻ mới nền xanh nhạt, chấm đỏ nhỏ bên trái tên sản phẩm. Bản mẫu: https://claude.ai/artifact/Ce3n61onj4ETuJgPGpbSyi |
+| 16 | **24/12:** bấm thông báo khi đang ở màn quét QR thì mở kế hoạch; cắt/lấy dây từ "Toàn bộ kế hoạch" cũng tính là đã xem |
 
 **Cách hiểu câu 5:** "đã nhận" được lưu trong cơ sở dữ liệu chung (ai nhận, lúc nào), không chỉ trên máy. Nhờ vậy đổi máy không bị báo lại, và sau này C# hiển thị được.
 
@@ -76,6 +81,8 @@ Phản hồi kèm giờ thông báo. Máy chủ đọc `Notice_time` ở mỗi l
 
 Kế hoạch đã làm xong tự ra khỏi danh sách dù người cắt chưa bấm xem.
 
+**Tab "KH mới" (24/12).** `GET api/b3/worklist` nhận thêm `ke_hoach=12,15` để chỉ lấy việc của các kế hoạch đó (vẫn chỉ của người đang đăng nhập); mỗi dòng việc có thêm `ke_hoach_id`. Không đổi cơ sở dữ liệu. Máy chủ phải cập nhật cùng lúc với app: máy chủ cũ bỏ qua `ke_hoach` nên tab "KH mới" sẽ hiện mọi việc.
+
 ## 6. Android
 
 **Chạy nền.** Sau khi đăng nhập, app bật một dịch vụ nền có dòng cố định "Đang chờ kế hoạch mới". Mỗi 3 phút hỏi máy chủ một lần, độc lập với thao tác trên màn hình.
@@ -84,9 +91,14 @@ Kế hoạch đã làm xong tự ra khỏi danh sách dù người cắt chưa b
 |---|---|
 | Kế hoạch chưa từng báo trên máy | Thông báo riêng, kêu và rung. App đang mở thì thêm thông báo nổi 3 giây |
 | Còn kế hoạch chưa nhận sau 10 phút | Rung một lần chung cho tất cả, không rung riêng từng kế hoạch |
-| Bấm thông báo, hoặc bấm "Xem" trong app | Mở kế hoạch đó ở màn Cắt/lấy dây. Mở được thì tính là đã nhận, gỡ thông báo và ngừng nhắc |
-| Tự chọn đúng kế hoạch đó trong ô tìm kế hoạch | Cũng là mở xem, tính là đã nhận. Chọn "Toàn bộ kế hoạch" thì không tính |
-| Bấm thông báo khi đang quét/cắt dở | Giữ nguyên màn đang làm (câu 6). Kế hoạch chưa hiện ra nên vẫn là chưa nhận, nằm trong khung "Kế hoạch mới" |
+| Bấm thông báo hoặc nút "XEM" trên thông báo | Mở kế hoạch đó ở màn Cắt/lấy dây. Mở được thì tính là đã nhận, gỡ thông báo và ngừng nhắc |
+| Tự chọn đúng kế hoạch đó trong ô tìm kế hoạch | Cũng là mở xem, tính là đã nhận. Chỉ mở "Toàn bộ kế hoạch" thì chưa tính |
+| Bấm mở một thẻ việc của kế hoạch mới ở tab "KH mới" hoặc "Chưa/Đang" | Tính là đã nhận cả kế hoạch: mọi thẻ của nó hết dấu mới, số giảm 1, thông báo mất |
+| Thẻ vừa xem trong tab "KH mới" | Ở lại để đọc tiếp, rời tab rồi vào lại mới mất. Có kế hoạch mới giao thêm thì tự thêm vào tab |
+| Quét QR từ tab "KH mới" | Quét trong toàn bộ kế hoạch |
+| Lưu cắt lẻ hoặc lấy nguyên cuộn của kế hoạch chưa xem | Lưu xong là đã nhận |
+| Bấm thông báo khi đang ở màn quét QR | Mở kế hoạch đó, như khi ở màn Cắt/lấy dây |
+| Bấm thông báo khi đang cắt dở (đã quét xong tem) | Giữ nguyên màn đang làm (câu 6). Kế hoạch chưa hiện ra nên vẫn là chưa nhận, thông báo còn trên thanh thông báo |
 | Mở app nhưng không bấm vào kế hoạch | Vẫn là chưa nhận |
 | Bấm xem khi mất mạng | Không mở được kế hoạch, vẫn là chưa nhận |
 | Mở được nhưng gửi "đã nhận" bị lỗi mạng | Ngừng nhắc trên máy, tự gửi lại ở lần hỏi sau |
@@ -110,7 +122,7 @@ Sửa `Notice_time` thì máy nhận giờ mới sau tối đa 3 phút nếu đa
 
 **Quyền trên máy.** Lần đăng nhập đầu, Android hỏi cho phép thông báo (Android 13 trở lên) và cho phép chạy nền không hạn chế pin. Quyền pin là bắt buộc: không có nó, khi máy nằm yên tắt màn hình, Android ngắt mạng của app và chỉ cho báo thức tối đa 9 phút một lần, nên không giữ được nhịp 3 phút. Nếu quyền thông báo bị tắt, màn Cắt/lấy dây hiện thẻ cam (màn 6).
 
-**Giao diện** theo mô phỏng: màn 1 khóa màn hình; màn 2 khung "Kế hoạch mới chưa nhận" có nút "Xem", trên cùng màn Cắt/lấy dây (tối đa 3 dòng, còn lại bấm "Xem thêm"); màn 3 thông báo nổi khi đang cắt; màn 4 vừa bấm "Xem", kế hoạch mở ra và rời khỏi khung; màn 5 số đếm ở màn chính; màn 6 máy tắt thông báo. Khung đặt ở màn Cắt/lấy dây vì tài khoản người cắt đăng nhập là vào thẳng màn này, không qua màn chính.
+**Giao diện** theo mô phỏng: màn 1 khóa màn hình; màn 2 đã bỏ (câu 12); màn 3 thông báo nổi khi đang cắt; màn 4 bấm thông báo, kế hoạch mở ra; màn 5 số đếm ở màn chính; màn 6 máy tắt thông báo.
 
 ## 7. File
 

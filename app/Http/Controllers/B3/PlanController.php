@@ -38,7 +38,7 @@ class PlanController extends Controller
             if (!$this->plans->isActive($id, $userId)) {
                 return response()->json(['success' => false, 'error_code' => 'PLAN_NOT_ACTIVE', 'message' => 'Kế hoạch không còn hiệu lực.'], 409);
             }
-            return $this->page($request, $userId, $id);
+            return $this->page($request, $userId, [$id]);
         }
         $state = $this->plans->loadPlanState($id, $userId);
         if (!$state['plan']) {
@@ -57,7 +57,9 @@ class PlanController extends Controller
     {
         $userId = (int) $request->user()->getAuthIdentifier();
         if ($request->has('section')) {
-            return $this->page($request, $userId, null);
+            // Tab "KH mới" gửi danh sách kế hoạch chưa xem: ke_hoach=12,15.
+            $ds = $request->query('ke_hoach');
+            return $this->page($request, $userId, $ds === null ? null : array_map('intval', explode(',', $ds)));
         }
         $plans = $this->plans->activePlans($userId);
         $states = $this->plans->loadPlanStates(array_column($plans, 'id'), $userId);
@@ -86,12 +88,12 @@ class PlanController extends Controller
         return response()->json(['success' => true]);
     }
 
-    private function page(Request $request, int $userId, ?int $planId): JsonResponse
+    private function page(Request $request, int $userId, ?array $planIds): JsonResponse
     {
         $input = $request->validate(['section' => 'required|in:pending,completed', 'page' => 'sometimes|integer|min:1']);
         return response()->json([
             'success' => true,
-            ...$this->pages->page($userId, $planId, $input['section'], (int) ($input['page'] ?? 1)),
+            ...$this->pages->page($userId, $planIds, $input['section'], (int) ($input['page'] ?? 1)),
         ]);
     }
 }

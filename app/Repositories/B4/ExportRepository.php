@@ -74,13 +74,14 @@ final class ExportRepository
         $planned=array_sum(array_map(fn($x)=>$x['whole']['planned']+$x['cut']['planned'],$products));
         return ['plan_id'=>$planId,'plan_code'=>$p['MaKeHoach'],'customer'=>$p['NguoiNhan'],'planned_count'=>$planned,'executed_count'=>$all,'exported_count'=>$done,'pending_count'=>$all-$done-$missing,'missing_count'=>$missing,'products'=>array_values($products)];
     }
-    public function summaries(string $q): array
+    // tatCa: không lọc theo mã và không giới hạn; còn lại tối đa 100 kế hoạch.
+    public function summaries(string $q,bool $tatCa=false): array
     {
         $out=[];$valid=0;$invalid=0;
-        foreach($this->rows("SELECT id FROM KeHoach WHERE TrangThai='ACTIVE' AND instr(MaKeHoach,?)>0 ORDER BY MaKeHoach,id",[$q]) as $p) {
-            try {$s=$this->summary((int)$p['id']);} catch(B3Exception $e) {if($e->errorCode==='EXPORT_DATA_INVALID'||$e->errorCode==='EXPORT_QR_INVALID') { if($invalid++<100)$out[]=['plan_id'=>(int)$p['id'],'error_code'=>'EXPORT_DATA_INVALID']; continue; } throw $e;}
+        foreach($this->rows("SELECT id FROM KeHoach WHERE TrangThai='ACTIVE' AND instr(MaKeHoach,?)>0 ORDER BY MaKeHoach,id",[$tatCa?'':$q]) as $p) {
+            try {$s=$this->summary((int)$p['id']);} catch(B3Exception $e) {if($e->errorCode==='EXPORT_DATA_INVALID'||$e->errorCode==='EXPORT_QR_INVALID') { if($invalid++<100||$tatCa)$out[]=['plan_id'=>(int)$p['id'],'error_code'=>'EXPORT_DATA_INVALID']; continue; } throw $e;}
             // Giữ kế hoạch chỉ còn kiện thiếu để vẫn quét xuất được khi tìm lại kiện.
-            if($s['pending_count']+$s['missing_count']>0){$out[]=$s;if(++$valid===100)break;}
+            if($s['pending_count']+$s['missing_count']>0){$out[]=$s;if(++$valid===100&&!$tatCa)break;}
         }
         return $out;
     }

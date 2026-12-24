@@ -107,6 +107,21 @@ class PlanWorklistPageTest extends TestCase
         $this->assertSame(['KH2', 'KH1'], array_column($second->json('rows'), 'ma_ke_hoach'));
     }
 
+    public function test_plan_filter_keeps_only_the_requested_plans_of_this_user(): void
+    {
+        foreach ([1, 2, 3] as $id) {
+            $this->addPlan($id, 'KH'.$id);
+        }
+        $this->addPlan(4, 'KH4', 99);
+        $rows = $this->getJson('/api/b3/worklist?section=pending&ke_hoach=3,1,4')->assertOk()->assertJsonPath('total', 2)->json('rows');
+        $this->assertSame([[1, 'KH1'], [3, 'KH3']], array_map(fn ($r) => [$r['ke_hoach_id'], $r['ma_ke_hoach']], $rows));
+        $this->addCut(1, 1, '2026-11-10 08:00:00');
+        $this->getJson('/api/b3/worklist?section=pending&ke_hoach=1')->assertOk()->assertJsonPath('total', 0)->assertJsonPath('rows', []);
+        $this->getJson('/api/b3/plans/1/worklist?section=completed')->assertOk()->assertJsonPath('rows.0.ke_hoach_id', 1);
+        // Không đọc được danh sách thì không trả việc nào, không rơi về toàn bộ kế hoạch.
+        $this->getJson('/api/b3/worklist?section=pending&ke_hoach=a')->assertOk()->assertJsonPath('total', 0);
+    }
+
     private function addPlan(int $id, string $code, int $owner = 58, int $product = 1): void
     {
         DB::table('KeHoach')->insert(['id' => $id, 'MaKeHoach' => $code, 'NgayKeHoach' => '2026-11-10', 'Users_id' => $owner]);

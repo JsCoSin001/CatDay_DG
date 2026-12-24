@@ -13,6 +13,17 @@ object Rules {
         val v = p.map { integer(it.removePrefix("+")) ?: return null }
         return v.takeIf { it.sum() <= MAX }
     }
+    /** Bỏ dấu, không phân biệt hoa thường: gõ "ke hoach" vẫn khớp "Kế hoạch". */
+    private fun khongDau(s: String): String = java.text.Normalizer.normalize(s.trim(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "").lowercase(java.util.Locale.ROOT).replace('đ', 'd')
+    /** Gợi ý khi gõ: mã chứa chữ đã gõ, mã bắt đầu bằng chữ đó lên trước; còn lại giữ thứ tự gốc. Chưa gõ thì không gợi ý. */
+    fun <T> goiY(danhSach: List<T>, chu: String, ma: (T) -> String): List<T> {
+        val tim = khongDau(chu)
+        if (tim.isEmpty()) return emptyList()
+        return danhSach.filter { tim in khongDau(ma(it)) }.sortedBy { !khongDau(ma(it)).startsWith(tim) }
+    }
+    /** Từ khóa All ở ô tìm kế hoạch xuất: lấy toàn bộ kế hoạch còn chờ xuất. */
+    fun laTatCa(chu: String): Boolean = chu.trim().equals("all", ignoreCase = true)
     data class Markers(val start: Long, val end: Long, val direction: Int) {
         val remaining: Long get() = kotlin.math.abs(end - start)
         fun after(length: Long): Long? = if (length in 1..remaining) (end - direction * length).takeIf { it >= 0 } else null

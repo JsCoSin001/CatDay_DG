@@ -92,6 +92,7 @@ data class TheoDoi(
         val ds=p.keHoach.filter{it.id !in choGui && (trong || it.id in dangHien)}
         return moi.copy(chuaNhan=ds,daBao=daBao intersect ds.map{it.id}.toSet())
     }
+    fun laMoi(id:Long)=chuaNhan.any{it.id==id}
     fun matMang(luc:Long)=copy(ketNoi=KetNoi.MAT_MANG,hoiLuc=luc)
     fun hetPhien()=TheoDoi(gio=gio,ketNoi=KetNoi.HET_PHIEN)
     /** Người cắt vừa mở được kế hoạch: tính là đã nhận. */
@@ -255,8 +256,9 @@ class DichVuKeHoach:Service(){
     private fun hien(k:KeHoachMoi,imLang:Boolean){
         val mo=moApp(k.id.toInt(),k.id)
         // Không tự gỡ khi bấm: đang cắt dở thì kế hoạch vẫn là chưa nhận. Mở được kế hoạch thì goThongBaoThua gỡ.
-        nm.notify(THE_KE_HOACH,k.id.toInt(),khung(if(PhienLamViec.appDangMo)KENH_MOI_TRONG_APP else KENH_MOI,"Kế hoạch mới: ${k.ma}").setContentText(k.moTa)
+        nm.notify(THE_KE_HOACH,k.id.toInt(),khung(if(PhienLamViec.appDangMo)KENH_MOI_TRONG_APP else KENH_MOI,"Kế hoạch mới: ${k.ma}").setContentText(listOf(k.moTa,chuLap(k.lapLuc,System.currentTimeMillis())).filter{it.isNotEmpty()}.joinToString(" · "))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setGroup("$THE_KE_HOACH:${k.id}") // mỗi kế hoạch một nhóm: từ 4 thông báo Android tự gộp, bấm nhóm gộp chỉ mở app chứ không mở kế hoạch
             .setSilent(imLang).setContentIntent(mo).addAction(0,"XEM",mo).build())
     }
     private fun phat(viec:Viec){

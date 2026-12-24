@@ -101,3 +101,12 @@ fun chuLap(lapLuc: String, luc: Long): String  // "Lập 08:15"; khác ngày: "L
 - [x] Toàn bộ PHPUnit so với mốc; toàn bộ test JVM; build APK đúng khóa ký và địa chỉ máy chủ.
 - [x] Ghi về máy anh, commit trên `ton-co-dau-dot-1-3`, không push, không gộp.
 - [ ] Anh thử trên TC21 theo mục 9 bản thiết kế.
+
+### Việc 7 (24/12): Tab "KH mới"
+
+**File:** `WorklistPageRepository.php`, `PlanController.php`, `AppModel.kt`, `MainActivity.kt`, `ThongBaoKeHoach.kt`, `PlanWorklistPageTest.php`, `ThongBaoKeHoachTest.kt`.
+
+- [x] Máy chủ: lọc `ke_hoach`, trả `ke_hoach_id`; test trước, viết sau.
+- [x] Android: tab và pin số, thẻ mới, mở thẻ là đã xem, bấm thông báo ở màn quét, lưu cắt/lấy là đã xem (quyết định 13–16).
+- [x] PHPUnit so với mốc, test JVM, chạy app thật (Robolectric, chỉ trong bản nháp) với Laravel thật trên bản sao CSDL thử.
+- [ ] Anh thử trên Genymotion hoặc TC21.

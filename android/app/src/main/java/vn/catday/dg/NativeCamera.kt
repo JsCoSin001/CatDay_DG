@@ -7,6 +7,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -21,7 +22,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
 @Composable fun NativeCamera(modifier:Modifier,onScan:(String)->Unit){
     val ctx=LocalContext.current;val owner=LocalLifecycleOwner.current
-    val preview=remember{PreviewView(ctx)}
+    // COMPATIBLE + clipToBounds: hình camera không tràn ra ngoài khung, che ô bên cạnh. Chỉ đổi cách hiển thị, không đổi giải mã.
+    val preview=remember{PreviewView(ctx).apply{implementationMode=PreviewView.ImplementationMode.COMPATIBLE}}
     val current by rememberUpdatedState(onScan)
     var error by remember{mutableStateOf("")}
     DisposableEffect(owner){
@@ -38,5 +40,5 @@ import java.util.concurrent.atomic.AtomicBoolean
         future.addListener({if(active.get())try{provider=future.get();p.setSurfaceProvider(preview.surfaceProvider);provider!!.bindToLifecycle(owner,CameraSelector.DEFAULT_BACK_CAMERA,p,analysis)}catch(_:Exception){error="Camera không khả dụng. Sử dụng đầu đọc tích hợp."}},ContextCompat.getMainExecutor(ctx))
         onDispose{active.set(false);analysis.clearAnalyzer();provider?.unbind(p,analysis);scanner.close();executor.shutdown()}
     }
-    if(error.isBlank())AndroidView(factory={preview},modifier=modifier)else androidx.compose.material3.Text(error)
+    if(error.isBlank())AndroidView(factory={preview},modifier=modifier.clipToBounds())else androidx.compose.material3.Text(error)
 }

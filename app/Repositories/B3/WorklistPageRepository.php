@@ -10,7 +10,8 @@ class WorklistPageRepository
 {
     private const PAGE_SIZE = 10;
 
-    public function page(int $userId, ?int $planId, string $section, int $page): array
+    /** $planIds: chỉ lấy các kế hoạch này; null là mọi kế hoạch của người dùng. */
+    public function page(int $userId, ?array $planIds, string $section, int $page): array
     {
         $completed = $section === 'completed';
         if (!$completed) {
@@ -26,7 +27,7 @@ class WorklistPageRepository
             : 'D.MaCuon AS lot, D.SoDau AS before_start, D.SoCuoi AS before_end,
                NULL AS cut_start, NULL AS cut_end, NULL AS after_start, NULL AS after_end';
         $join = $completed ? 'LichSuCat AS D ON D.id = R.history_id' : 'TonCuonLe AS D ON D.id = R.partial_id';
-        $sql = $this->workRows($completed, $planId !== null).<<<SQL
+        $sql = $this->workRows($completed, $planIds === null ? null : count($planIds)).<<<SQL
             , totals AS (
                 SELECT COUNT(*) AS total FROM work_rows
             ), bounds AS (
@@ -43,7 +44,7 @@ class WorklistPageRepository
             LEFT JOIN $join
             ORDER BY $order
             SQL;
-        $records = DB::select($sql, $planId === null ? [$userId, $page] : [$userId, $planId, $page]);
+        $records = DB::select($sql, [$userId, ...($planIds ?? []), $page]);
         $meta = $records[0];
         $total = (int) $meta->total;
 
@@ -55,9 +56,9 @@ class WorklistPageRepository
         ];
     }
 
-    private function workRows(bool $completed, bool $singlePlan): string
+    private function workRows(bool $completed, ?int $planCount): string
     {
-        $scope = $singlePlan ? 'AND K.id = ?' : '';
+        $scope = $planCount === null ? '' : 'AND K.id IN ('.implode(',', array_fill(0, $planCount, '?')).')';
         $wholeFilter = $completed ? 'taken >= required' : 'taken < required';
         $wholeTime = $completed ? 'MAX(L.ThoiGianThucHien)' : 'NULL';
         $cutHistoryJoin = $completed ? 'JOIN' : 'LEFT JOIN';
@@ -75,13 +76,13 @@ class WorklistPageRepository
 
         return <<<SQL
             WITH items AS (
-                SELECT KH.id AS item_id, K.MaKeHoach AS ma_ke_hoach, SP.Ten AS ten_san_pham
+                SELECT KH.id AS item_id, K.id AS ke_hoach_id, K.MaKeHoach AS ma_ke_hoach, SP.Ten AS ten_san_pham
                 FROM KeHoach AS K
                 JOIN KeHoachHang AS KH ON KH.KeHoach_ID = K.id
                 JOIN DanhSachMaSP AS SP ON SP.id = KH.DanhSachMaSP_ID
                 WHERE K.Users_id = ? AND K.TrangThai = 'ACTIVE' $scope
             ), specs AS (
-                SELECT Q.id AS spec_id, I.item_id, I.ma_ke_hoach, I.ten_san_pham,
+                SELECT Q.id AS spec_id, I.item_id, I.ke_hoach_id, I.ma_ke_hoach, I.ten_san_pham,
                     Q.ChieuDai1Cuon AS reel_length, Q.SoLuongCuonCanLay AS required,
                     COALESCE(SUM(L.SoLuong), 0) AS taken, $wholeTime AS last_taken_at
                 FROM items AS I
@@ -89,14 +90,14 @@ class WorklistPageRepository
                 LEFT JOIN LichSuLayCuon AS L ON L.QuyCachCuonChan_ID = Q.id
                 GROUP BY Q.id
             ), work_rows AS (
-                SELECT 0 AS row_kind, spec_id AS row_id, ma_ke_hoach, ten_san_pham,
+                SELECT 0 AS row_kind, spec_id AS row_id, ke_hoach_id, ma_ke_hoach, ten_san_pham,
                     reel_length AS chieu_dai_lay, required AS so_luong_cuon, taken, NULL AS so_cuon_cat_le,
                     NULL AS partial_id, NULL AS history_id,
                     CASE WHEN taken > 0 THEN 0 ELSE 1 END AS progress_rank, last_taken_at AS performed_at
                 FROM specs
                 WHERE required > 0 AND $wholeFilter
                 UNION ALL
-                SELECT 1, C.id, I.ma_ke_hoach, I.ten_san_pham,
+                SELECT 1, C.id, I.ke_hoach_id, I.ma_ke_hoach, I.ten_san_pham,
                     C.ChieuDaiCanCat, NULL, NULL, 1, N.TonCuonLe_ID, H.id, $cutProgress, $cutTime
                 FROM items AS I
                 JOIN KeHoachCatNhom AS N ON N.KeHoachHang_ID = I.item_id
@@ -118,6 +119,7 @@ class WorklistPageRepository
 
         return [
             'work_id' => ($whole ? 'whole-' : 'cut-detail-').$row->row_id,
+            'ke_hoach_id' => (int) $row->ke_hoach_id,
             'ma_ke_hoach' => $row->ma_ke_hoach,
             'ten_san_pham' => $row->ten_san_pham,
             'lot' => $row->lot,

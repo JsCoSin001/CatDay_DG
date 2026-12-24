@@ -143,6 +143,11 @@ class ThongBaoKeHoachTest {
         assertThrows(Exception::class.java){docPhanHoi(JSONObject("""{"success":true}"""))}
         assertThrows(Exception::class.java){docPhanHoi(JSONObject("""{"dang_kiem_ke":false,"gio_bao":null}"""))}
     }
+    @Test fun `la ke hoach moi toi khi duoc xem`(){
+        val t=TheoDoi().vong(ph(1,2),luc("08:00")).first
+        assertTrue(t.laMoi(1));assertFalse(t.laMoi(3))
+        assertFalse(t.mo(1).laMoi(1));assertTrue(t.mo(1).laMoi(2))
+    }
     @Test fun `chu gio lap va mo ta`(){
         assertEquals("Lập 08:15",chuLap("2026-12-23T01:15:00Z",luc("09:00")))
         assertEquals("Lập 23/12 08:15",chuLap("2026-12-23T01:15:00Z",luc("09:00",24)))

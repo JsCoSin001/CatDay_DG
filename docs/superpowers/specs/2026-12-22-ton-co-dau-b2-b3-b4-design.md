@@ -184,7 +184,7 @@ https://claude.ai/artifact/WMzH9pmHaYChA2WWXjcNge. Chỉ sửa Android; backend 
 nổi trên màn B4-01 sau khi chuyển màn. Thành công: "Đã xác nhận xuất kho" / "{mã kế hoạch} · {chiều dài} m". Máy chủ từ chối dứt khoát:
 "Chưa xuất kho" / thông điệp của máy chủ. Các trường hợp chưa rõ kết quả và lỗi tải lại tiến độ giữ cách báo hiện có (dòng thông báo cố định, màn phục hồi).
 
-**B4-01, tiến độ**
+**B4-01, tiến độ** (thẻ tiến độ, ô tìm kế hoạch và khu vực quét đã đổi 24/12, xem `2026-12-24-man-xuat-kho-design.md`)
 - `PlanSummary` thêm `planned` (`planned_count`) và danh sách sản phẩm (`products`: mã, tên, `whole` và `cut`, mỗi loại có `planned`, `executed`, `exported`).
   Danh sách kế hoạch (`/api/b4/plans`) không có hai trường này thì để 0 và rỗng; tóm tắt (`/summary`) bắt buộc có.
 - Ba số lớn: "Đã thực hiện {executed}/{planned}", "Đã xuất {exported}/{planned}", "Chờ xuất {pending}" (không mẫu số). Khi `planned = 0` thì bỏ mẫu số.

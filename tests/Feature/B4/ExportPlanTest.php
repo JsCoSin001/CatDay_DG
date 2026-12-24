@@ -11,6 +11,23 @@ final class ExportPlanTest extends B4TestCase
         $this->getJson('/api/b4/plans?q=B4_QA_')->assertOk()->assertJsonCount(0,'plans');
         $this->getJson('/api/b4/plans/'.F::ID.'/summary')->assertOk()->assertJsonPath('summary.executed_count',3)->assertJsonPath('summary.exported_count',3)->assertJsonPath('summary.pending_count',0);
     }
+    // Từ khóa All lấy toàn bộ kế hoạch chờ xuất; từ khóa khác vẫn tối đa 100 (người dùng chốt 24/12).
+    public function test_all_lay_toan_bo_tu_khoa_khac_van_toi_da_100():void
+    {
+        $db=\Illuminate\Support\Facades\DB::connection()->getPdo();
+        $cat=(array)\Illuminate\Support\Facades\DB::table('LichSuCat')->where('id',900001)->first();
+        for($i=1;$i<=104;$i++){
+            $id=910000+$i;
+            $db->exec("INSERT INTO KeHoach(id,MaKeHoach,NgayKeHoach,NguoiNhan,TrangThai,Users_id) VALUES($id,'NHIEU_$id','2026-12-08','QA','ACTIVE',900003)");
+            $db->exec("INSERT INTO KeHoachHang(id,KeHoach_ID,DanhSachMaSP_ID) VALUES($id,$id,900001)");
+            $db->exec("INSERT INTO KeHoachCatNhom(id,KeHoachHang_ID,TonCuonLe_ID) VALUES($id,$id,900001)");
+            $db->exec("INSERT INTO KeHoachCatChiTiet(id,KeHoachCatNhom_ID,ChieuDaiCanCat) VALUES($id,$id,200)");
+            \Illuminate\Support\Facades\DB::table('LichSuCat')->insert(['id'=>$id,'KeHoachCatChiTiet_ID'=>$id,'GhiChu'=>'__B3_OP__:qa-nhieu-'.$id]+$cat);
+        }
+        foreach(['','NHIEU_'] as $q)$this->getJson('/api/b4/plans?q='.$q)->assertOk()->assertJsonCount(100,'plans');
+        // 104 kế hoạch thêm và B4_QA_01 trong dữ liệu mẫu.
+        foreach(['all','ALL','%20All%20'] as $q)$this->getJson('/api/b4/plans?q='.$q)->assertOk()->assertJsonCount(105,'plans');
+    }
     // AD05: tiến độ có mẫu số theo sản phẩm.
     public function test_tom_tat_co_mau_so_theo_san_pham():void
     {

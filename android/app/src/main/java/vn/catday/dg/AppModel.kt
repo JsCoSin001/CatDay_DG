@@ -13,6 +13,9 @@ import org.json.JSONObject
 import org.json.JSONArray
 import java.util.UUID
 
+/** Tab "KH mới" ở màn Cắt/lấy dây; hai tab kia dùng đúng tên section của máy chủ. */
+const val TAB_MOI="new"
+
 class FullDraft(val stock: JSONObject) {
     var whole by mutableStateOf("")
     val groups = mutableStateListOf("")
@@ -50,20 +53,28 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val exporter get() = user?.optBoolean("can_export") == true
     var b4 by mutableStateOf(B4State()); private set
     var b4Plans by mutableStateOf<List<PlanSummary>>(emptyList()); private set
-    var b4Search by mutableStateOf("")
+    /** Gợi ý ở ô tìm kế hoạch xuất; b4DangTim: còn chờ máy chủ, danh sách có thể chưa đủ. */
+    var b4GoiY by mutableStateOf<List<PlanSummary>>(emptyList()); private set
+    var b4DangTim by mutableStateOf(false); private set
+    var b4TimLoi by mutableStateOf(false); private set
+    private var b4TimViec:kotlinx.coroutines.Job?=null
     var b4SearchFocused by mutableStateOf(false)
     var b4Generation by mutableStateOf(0L); private set
     val b4ScanAllowed get()=screen=="B4-01" && exporter && b4.canScan && !busy && pending==null && !journalFault && !b4SearchFocused
     val b4ConfirmAllowed get()=screen=="B4-02" && exporter && b4.canConfirm && !busy && pending==null && !journalFault
     var cutLabels by mutableStateOf<List<LabelPayload>>(emptyList()); private set
     var cutLabelError by mutableStateOf(false); private set
-    private fun resetB4(){b4=B4State();b4Plans=emptyList();b4Search="";b4SearchFocused=false;b4Generation++}
+    private fun resetB4(){b4=B4State();b4Plans=emptyList();goiYB4("");b4SearchFocused=false;b4Generation++}
     val planner get() = user?.optBoolean("can_simple_plan") == true
     var plans by mutableStateOf<List<JSONObject>>(emptyList()); private set
     var planId by mutableStateOf<Long?>(null); private set
     var scopeChosen by mutableStateOf(false); private set
-    var search by mutableStateOf("")
     var section by mutableStateOf("pending"); private set
+    /** Kế hoạch trong tab "KH mới", chốt lúc mở tab: thẻ vừa xem còn ở lại để đọc tiếp, rời tab mới mất. */
+    private var dsMoi:List<Long> = emptyList()
+    val coPhamVi get()=scopeChosen || section==TAB_MOI
+    /** Quét từ tab "KH mới" là quét trong toàn bộ kế hoạch. */
+    val keHoachQuet get()=if(section==TAB_MOI)null else planId
     var page by mutableStateOf(1); private set
     var lastPage by mutableStateOf(1); private set
     var count by mutableStateOf(0); private set
@@ -84,7 +95,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val groups get()=context?.items("groups").orEmpty()
     val actions get()=context?.optJSONArray("available_actions")?.let { a->(0 until a.length()).map{a.getString(it)} }.orEmpty()
     val cutLength get()=detail?.optLong("ChieuDaiCanCat") ?: 0L
-    val scanAllowed get()=scopeChosen && section=="pending" && worklist.isNotEmpty() && !busy && pending==null && !journalFault
+    val scanAllowed get()=coPhamVi && section!="completed" && worklist.isNotEmpty() && !busy && pending==null && !journalFault
     var imported by mutableStateOf<JSONObject?>(null); private set
     private var importToken=""
     var workers by mutableStateOf<List<JSONObject>>(emptyList()); private set
@@ -139,6 +150,9 @@ class AppModel(app: Application): AndroidViewModel(app) {
             if(planner || kiemKeBat){kkMoiTai=true;show("02")} else {show("03");loadPlans()}
         }
     }
+    /** Màn đang nhập hoặc đang cắt dở: không đổi mật khẩu (sẽ xóa kế hoạch đang lập), đăng xuất thì hỏi lại. */
+    val dangLamDo get()=screen in setOf("05","06","07A","07B","08","09","12B","B4-02","KK-05","KK-06","KK-10","KK-12")
+    val doiMatKhauDuoc get()=pending==null && !journalFault && !dangLamDo
     fun logout()=run {
         try {request("logout",obj())} finally {PhienLamViec.ketThuc(getApplication());choXem=null;user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
     }
@@ -149,22 +163,33 @@ class AppModel(app: Application): AndroidViewModel(app) {
         require(new==again && old!=new){ "Mật khẩu xác nhận không khớp hoặc trùng mật khẩu cũ." }
         val r=request("api/account/password",obj("current_password" to old,"new_password" to new,"new_password_confirmation" to again));passwordOpen=false;clearPlanning();notice(r.s("message"),true)
     }
-    private fun resetScope(){planId=null;scopeChosen=false;plans=emptyList();worklist=emptyList();search="";section="pending";page=1;lastPage=1;count=0;resetReel()}
+    private fun resetScope(){planId=null;scopeChosen=false;plans=emptyList();worklist=emptyList();section="pending";page=1;lastPage=1;count=0;resetReel()}
     private fun resetReel(){cutLabels=emptyList();cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
     private fun clearPlanning(){imported=null;importToken="";workers=emptyList();workerId=null;suffix="";note="";minimum=1;existing=emptyList();existingDetails=emptyList();acknowledged=false;existingOpen=false;materialNumber=null;drafts.clear();confirmPlan=false}
-    private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1","q" to search)).items("plans")}
+    private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1")).items("plans")}
     /** Vào B3 từ màn chính thì quay lại về màn chính, kể cả người không lập kế hoạch (anh Bill chốt 22/12). */
     private var b3TuManChinh=false
     fun openB3()=run{resetScope();b3TuManChinh=true;show("03");loadPlans()}
-    fun searchPlans()=run{loadPlans()}
+    /** Chạm vào ô tìm kế hoạch: tải lại ngầm để gợi ý có cả kế hoạch vừa giao; lỗi thì dùng danh sách đang có. */
+    fun lamMoiKeHoach(){
+        val nguoi=user?:return
+        if(busy)return
+        viewModelScope.launch {
+            try { val ds=request("api/b3/plans",query=mapOf("include_completed" to "1")).items("plans");if(user===nguoi && screen=="03")plans=ds }
+            catch(e:Exception){ if(e is kotlinx.coroutines.CancellationException) throw e }
+        }
+    }
     private suspend fun loadWorklist(){
-        if(!scopeChosen)return
-        val path=planId?.let{"api/b3/plans/$it/worklist"}?:"api/b3/worklist"
-        val j=request(path,query=mapOf("section" to section,"page" to page.toString()));worklist=j.items("rows");page=j.optInt("page",1);lastPage=j.optInt("last_page",1);count=j.optInt("total",0)
+        if(!coPhamVi)return
+        val moi=section==TAB_MOI
+        if(moi && dsMoi.isEmpty()){worklist=emptyList();page=1;lastPage=1;count=0;return}
+        val path=if(moi || planId==null)"api/b3/worklist" else "api/b3/plans/$planId/worklist"
+        val loc=if(moi)mapOf("section" to "pending","ke_hoach" to dsMoi.joinToString(",")) else mapOf("section" to section)
+        val j=request(path,query=loc+("page" to page.toString()));worklist=j.items("rows");page=j.optInt("page",1);lastPage=j.optInt("last_page",1);count=j.optInt("total",0)
     }
     fun choosePlan(id:Long?)=run{scopeChosen=false;worklist=emptyList();planId=id;section="pending";page=1;scopeChosen=true;try{loadWorklist()}catch(e:Exception){scopeChosen=false;throw e};if(id!=null)PhienLamViec.moKeHoach(id)}
 
-    // ── Kế hoạch mới (spec 2026-12-23): mở được kế hoạch là đã nhận ──
+    // ── Kế hoạch mới (spec 2026-12-23): mở được kế hoạch, bấm xem thẻ việc hoặc cắt/lấy dây của kế hoạch là đã nhận ──
     var mayTatThongBao by mutableStateOf(false)
     var theoDoi by mutableStateOf(PhienLamViec.theoDoi.value); private set
     /** Bấm thông báo lúc app đang tải hoặc chưa đăng nhập: nhớ lại, mở ngay khi được. */
@@ -172,8 +197,8 @@ class AppModel(app: Application): AndroidViewModel(app) {
     fun xemKeHoach(id:Long){
         if(user==null || busy){choXem=id;return}
         choXem=null
-        // Đang quét, cắt, lập kế hoạch, xuất kho hoặc kiểm kê dở: giữ nguyên màn, kế hoạch vẫn là chưa nhận.
-        if((screen!="02" && screen!="03") || theoDoi.kiemKe || pending!=null || journalFault)return
+        // Đang cắt, lập kế hoạch, xuất kho hoặc kiểm kê dở: giữ nguyên màn, kế hoạch vẫn là chưa nhận. Màn quét QR chưa có gì dở nên mở luôn.
+        if(screen !in listOf("02","03","04") || theoDoi.kiemKe || pending!=null || journalFault)return
         run{
             if(screen=="02")b3TuManChinh=true
             resetScope();show("03");loadPlans();planId=id;scopeChosen=true
@@ -181,13 +206,21 @@ class AppModel(app: Application): AndroidViewModel(app) {
             PhienLamViec.moKeHoach(id)
         }
     }
-    fun chooseSection(s:String)=run{section=s;page=1;worklist=emptyList();loadWorklist()}
+    fun laTheMoi(r:JSONObject)=section!="completed" && theoDoi.laMoi(r.optLong("ke_hoach_id"))
+    fun xemThe(r:JSONObject){if(laTheMoi(r))daXem(r.getLong("ke_hoach_id"))}
+    private fun daXem(id:Long){if(PhienLamViec.theoDoi.value.laMoi(id))PhienLamViec.moKeHoach(id)}
+    /** Đang xem tab "KH mới" mà có kế hoạch mới giao: thêm vào danh sách cho khớp số trên tab. */
+    private fun themKeHoachMoi(){
+        val them=theoDoi.chuaNhan.map{it.id}-dsMoi.toSet()
+        if(section==TAB_MOI && screen=="03" && !busy && them.isNotEmpty())run{dsMoi=dsMoi+them;loadWorklist()}
+    }
+    fun chooseSection(s:String)=run{section=s;page=1;worklist=emptyList();if(s==TAB_MOI)dsMoi=theoDoi.chuaNhan.map{it.id};loadWorklist()}
     fun changePage(n:Int)=run{page=n.coerceIn(1,lastPage);worklist=emptyList();loadWorklist()}
     fun openScan(){if(scanAllowed){resetReel();show("04");clearMessage()}}
     fun resolve(raw:String)=run{
-        require(screen=="04" && scopeChosen && pending==null && !journalFault){"Chưa thể quét QR."}
+        require(screen=="04" && coPhamVi && pending==null && !journalFault){"Chưa thể quét QR."}
         require(raw.isNotBlank() && raw.length<=2000){"Mã QR không hợp lệ."}
-        val r=request("api/b3/scan/resolve",obj("raw_qr" to raw.trim(),"ke_hoach_id" to planId));scan=r
+        val r=request("api/b3/scan/resolve",obj("raw_qr" to raw.trim(),"ke_hoach_id" to keHoachQuet));scan=r
         context=r.optJSONObject("selected_context");group=null;detail=null;show("05")
         context?.let { if(actions.size==1) chooseActionInternal(actions[0]) }
     }
@@ -228,10 +261,10 @@ class AppModel(app: Application): AndroidViewModel(app) {
         require("TAKE_WHOLE_REEL" in actions){"Không có quyền lấy nguyên cuộn này."}
         val body=payload().put("quy_cach_cuon_chan_id",item!!.getLong("quy_cach_id"))
         val r=write("TAKE","api/b3/execute/take-whole",body)?:return@run
-        require(r.optBoolean("success")){"Chưa xác định kết quả."};clearPending();returnAfterWhole();notice("Đã lưu lấy nguyên cuộn.",true)
+        require(r.optBoolean("success")){"Chưa xác định kết quả."};clearPending();daXem(body.getLong("ke_hoach_id"));returnAfterWhole();notice("Đã lưu lấy nguyên cuộn.",true)
     }
     private suspend fun returnAfterWhole(){resetReel();show("03");worklist=emptyList();loadWorklist();if(continuous && scanAllowedAfterLoad())show("04")}
-    private fun scanAllowedAfterLoad()=scopeChosen && section=="pending" && worklist.isNotEmpty() && pending==null
+    private fun scanAllowedAfterLoad()=coPhamVi && section!="completed" && worklist.isNotEmpty() && pending==null
     fun saveCut()=run {
         val d=detail;val g=group;val m=markers
         require(d!=null && g!=null && m!=null && eligible(d)){"Chọn nhóm và đoạn cắt hợp lệ."}
@@ -240,7 +273,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         // Cuộn lẻ: tuyệt đối không gửi thông số điều chỉnh, kể cả lần cắt liên tục.
         if(!isPartial){body.put("end_value",m.end);body.put("direction",m.direction)}
         val r=write("CUT","api/b3/execute/cut",body)?:return@run
-        applyCut(r.o("cut_session"),body);clearPending();if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m."+if(cutLabelError)" Chưa chuẩn bị được dữ liệu tem." else "",true)
+        applyCut(r.o("cut_session"),body);clearPending();daXem(body.getLong("ke_hoach_id"));if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m."+if(cutLabelError)" Chưa chuẩn bị được dữ liệu tem." else "",true)
     }
     private fun applyCut(s:JSONObject,body:JSONObject){
         require(s.s("operation_status")=="SAVED" && s.o("last_operation").s("operation_token")==body.s("operation_token")){"Chưa xác minh được giao dịch đã lưu."}
@@ -267,6 +300,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val r=request("api/b3/operations/${b.s("operation_token")}",query=q)
         when(r.s("operation_status")){
             "SAVED"->{
+                daXem(b.getLong("ke_hoach_id"))
                 if(j.s("kind")=="CUT"){
                     val s=request("api/b3/cut-session",query=q+mapOf("group_id" to b.s("group_id"),"detail_id" to b.s("detail_id"),"operation_token" to b.s("operation_token"))).o("cut_session")
                     planId=b.getLong("ke_hoach_id");scopeChosen=true;section="pending";page=1;applyCut(s,b);clearPending();loadPlans();if(screen=="03")loadWorklist()
@@ -352,11 +386,32 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val rem=j.optJSONObject("remaining_reel")?.let{r->RemainingReelLabel(r.getString("raw_qr"),r.getString("product_code"),r.s("product_name"),r.getLong("source_id"),r.s("source_code"),r.getLong("length_m"),r.getLong("start_marker"),r.getLong("end_marker"),r.s("performed_by"),r.s("performed_at"))}
         return TemCuonDayBuilder.build(CutLabelData(seg,rem))
     }
-    private suspend fun loadB4Plans(){val r=request("api/b4/plans",query=mapOf("q" to b4Search));b4Plans=r.items("plans").map(::parsePlan);val invalid=r.optJSONArray("invalid_plan_ids")?.length()?:0;if(invalid>0)notice("Có $invalid kế hoạch có dữ liệu lịch sử không hợp lệ. Cần đối chiếu tại B2.")}
+    private suspend fun loadB4Plans(){val r=request("api/b4/plans",query=mapOf("q" to ""));b4Plans=r.items("plans").map(::parsePlan);val invalid=r.optJSONArray("invalid_plan_ids")?.length()?:0;if(invalid>0)notice("Có $invalid kế hoạch có dữ liệu lịch sử không hợp lệ. Cần đối chiếu tại B2.")}
     fun openB4()=run {require(exporter && pending==null && !journalFault){"Không thể mở chức năng xuất kho."};resetB4();show("B4-01");loadB4Plans()}
-    fun searchB4Plans()=run {require(screen=="B4-01" && exporter && pending==null && !journalFault);loadB4Plans()}
+    /** Máy chủ chỉ trả tối đa 100 kế hoạch mỗi lần: gợi ý ngay từ danh sách đang có, ngừng gõ 0,3 giây thì hỏi máy chủ để không sót. Từ khóa All thì máy chủ trả toàn bộ. */
+    fun goiYB4(chu:String){
+        val tatCa=Rules.laTatCa(chu)
+        b4TimViec?.cancel();b4TimLoi=false
+        b4GoiY=if(tatCa)b4Plans else Rules.goiY(b4Plans,chu){it.code};b4DangTim=chu.isNotBlank()
+        if(!b4DangTim)return
+        b4TimViec=viewModelScope.launch {
+            kotlinx.coroutines.delay(300)
+            try { val ds=request("api/b4/plans",query=mapOf("q" to chu.trim())).items("plans").map(::parsePlan);b4GoiY=if(tatCa)ds.ifEmpty{b4Plans} else Rules.goiY((ds+b4Plans).distinctBy{it.id},chu){it.code} }
+            catch(e:Exception){ if(e is kotlinx.coroutines.CancellationException) throw e;b4TimLoi=true }
+            b4DangTim=false
+        }
+    }
+    /** Chạm vào ô tìm kế hoạch xuất: tải lại ngầm để có kế hoạch vừa làm xong; lỗi thì dùng danh sách đang có. */
+    fun lamMoiB4(){
+        val nguoi=user?:return
+        if(busy)return
+        viewModelScope.launch {
+            try { val ds=request("api/b4/plans",query=mapOf("q" to "")).items("plans").map(::parsePlan);if(user===nguoi && screen=="B4-01")b4Plans=ds }
+            catch(e:Exception){ if(e is kotlinx.coroutines.CancellationException) throw e }
+        }
+    }
     private suspend fun refreshB4(id:Long){val p=parseSummary(request("api/b4/plans/$id/summary").o("summary"));require(p.id==id);b4=b4.choosePlan(p);b4Generation++}
-    fun chooseB4Plan(id:Long)=run {require(screen=="B4-01" && exporter && pending==null && !journalFault && b4Plans.any{it.id==id});b4=B4State();b4Generation++;refreshB4(id)}
+    fun chooseB4Plan(p:PlanSummary)=run {require(screen=="B4-01" && exporter && pending==null && !journalFault);b4=B4State();b4Generation++;refreshB4(p.id)}
     fun refreshB4Plan()=run{val p=b4.plan?:return@run;require(screen=="B4-01" && exporter && pending==null && !journalFault);b4=b4.copy(summaryFresh=false);refreshB4(p.id)}
     fun resolveB4(raw:String,generation:Long=b4Generation){
         if(!b4ScanAllowed || generation!=b4Generation)return
@@ -558,8 +613,8 @@ class AppModel(app: Application): AndroidViewModel(app) {
 
     // Để cuối lớp: chạy sau khi mọi thuộc tính ở trên đã khởi tạo.
     init {
-        viewModelScope.launch{PhienLamViec.theoDoi.collect{theoDoi=it}}
-        viewModelScope.launch{PhienLamViec.vuaBao.collect{ds->thongBaoNoi=ThongBaoNoi("Kế hoạch mới: "+ds.joinToString(", "){it.ma},"Xem ở màn Cắt/lấy dây.",false,++maThongBao,MucBao.TIN)}}
+        viewModelScope.launch{PhienLamViec.theoDoi.collect{theoDoi=it;themKeHoachMoi()}}
+        viewModelScope.launch{PhienLamViec.vuaBao.collect{ds->thongBaoNoi=ThongBaoNoi("Kế hoạch mới: "+ds.joinToString(", "){it.ma},"Kéo thanh thông báo xuống rồi bấm để mở.",false,++maThongBao,MucBao.TIN)}}
         // Android dựng lại màn hình trong lúc dịch vụ nền còn chạy: vào tiếp, không bắt đăng nhập lại.
         if(PhienLamViec.conPhien){user=PhienLamViec.user;run{vaoManDauTien()}}
     }

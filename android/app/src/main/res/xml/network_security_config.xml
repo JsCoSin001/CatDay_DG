@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chỉ dùng HTTPS. Bản debug tin thêm chứng chỉ gốc nội bộ do người dùng cài trên máy (Caddy trên máy chủ thử);
+     bản release bỏ qua khối debug-overrides nên vẫn chỉ tin chứng chỉ của hệ thống. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>
