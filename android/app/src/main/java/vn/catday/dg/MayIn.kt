@@ -31,7 +31,7 @@ fun cauLoiMay(ma:Int):String?=when(ma){
     else->"Máy in báo lỗi (mã $ma)."
 }
 
-/** iMin Swift 2 Ultra, thư viện IminPrinterLibrary 2.0. */
+/** iMin Swift 2 Ultra, thư viện IminPrinterLibrary 2.0, giấy cuộn liền. */
 class MayInIMin(context:Context):LabelPrintService{
     private val app=context.applicationContext
     private val may get()=PrinterHelper.getInstance()
@@ -49,17 +49,24 @@ class MayInIMin(context:Context):LabelPrintService{
         if(!noi.isCompleted){ketNoi();withTimeoutOrNull(3000){noi.await()}?:return@withContext ChuIn.KHONG_NOI}
         cauLoiMay(may.printerStatus)?.let{return@withContext it}
         val anh=VeTem.xoay(VeTem.ve(label));val xong=CompletableDeferred<Boolean>()
-        may.setPrinterMode(CHE_DO_TEM)
-        may.labelPrintBitmap(anh,anh.width,anh.height,object:INeoPrinterCallback(){
+        may.setPrinterMode(GIAY_LIEN)
+        may.printBitmap(anh,object:INeoPrinterCallback(){
             override fun onRunResult(ok:Boolean){xong.complete(ok)}
             override fun onReturnString(s:String?){}
             override fun onRaiseException(ma:Int,s:String?){xong.complete(false)}
-            override fun onPrintResult(ma:Int,s:String?){xong.complete(ma==0)}
+            // Tài liệu iMin ghi trái nhau mã nào là in được (0 hay 1): chỉ coi là đã in xong, lỗi hay không thì đọc printerStatus bên dưới.
+            override fun onPrintResult(ma:Int,s:String?){xong.complete(true)}
         })
+        may.printAndFeedPaper(DAY_GIAY)
         val duoc=xong.await();val ma=may.printerStatus
         cauLoiMay(ma)?:if(duoc)null else "Máy in báo lỗi (mã $ma)."
     }
-    private companion object{const val CHE_DO_TEM=1}
+    private companion object{
+        /** 0 là giấy cuộn liền, 1 là tem rời có khe. Anh Bill chốt 25/12: cuộn liền rộng 50 mm, xé tay. */
+        const val GIAY_LIEN=0
+        /** Đẩy thêm để vạch xé không phạm vào tem; chỉnh theo máy thật (dự kiến 8 đơn vị là 1 mm). */
+        const val DAY_GIAY=120
+    }
 }
 
 /**

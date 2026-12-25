@@ -104,4 +104,10 @@ class KiemKeStateTest {
         assertEquals(DongHien("BẤT THƯỜNG",0xFFB42318,"Đoạn 187 · DH001_01","đã xuất kho","—"),h("""{"loai":"CHO_XUAT_LE","khoa":"CXL:187","ke_hoach":"DH001_01","che_do":null,"bat_thuong":true,"da_xuat":true}"""))
         assertEquals(DongHien("BẤT THƯỜNG",0xFFB42318,"cuontp;264814;750;…","Chưa định danh","—"),h("""{"loai":"CHUA_DINH_DANH","khoa":"QR:cuontp;264814;750;2026110514","san_pham":null,"che_do":null,"bat_thuong":true,"qr":"cuontp;264814;750;2026110514"}"""))
     }
+    @Test fun goTayMaGhiNgayThiHoiLai(){
+        assertTrue(ChuKK.phaiHoiLai(" cuontp;266410;200;CAT01 ",true));assertTrue(ChuKK.phaiHoiLai("CUONTP;266410;200;CAT01;phu",true))
+        // Không ghi ngay: có màn nhập phía sau hoặc máy chủ từ chối.
+        for(qr in listOf("cuontp;266410;200","cuontp;266410;200; ","E15-265239/5-01","xuat;v1;le;174;TP.32401200;100;663;563;1267;981",""))assertFalse(qr,ChuKK.phaiHoiLai(qr,true))
+        assertFalse(ChuKK.phaiHoiLai("cuontp;266410;200;CAT01",false))
+    }
 }

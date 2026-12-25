@@ -60,6 +60,8 @@ class AppModel(app: Application): AndroidViewModel(app) {
     private var b4TimViec:kotlinx.coroutines.Job?=null
     var b4SearchFocused by mutableStateOf(false)
     var b4Generation by mutableStateOf(0L); private set
+    /** Con trỏ đang ở ô nhập nội dung QR của màn 04 hoặc KK-03: phím của đầu đọc đi vào ô, không quét chồng. */
+    var dangGoQr by mutableStateOf(false)
     val b4ScanAllowed get()=screen=="B4-01" && exporter && b4.canScan && !busy && pending==null && !journalFault && !b4SearchFocused
     val b4ConfirmAllowed get()=screen=="B4-02" && exporter && b4.canConfirm && !busy && pending==null && !journalFault
     private var cutLabelError=false
@@ -506,6 +508,8 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var kkTungTem by mutableStateOf(true)
     var kkGeneration by mutableStateOf(0L); private set
     var kkQr by mutableStateOf(""); private set
+    /** Chữ trong ô nhập nội dung QR của KK-03; để ở đây vì bỏ qua màn "Không tìm thấy cuộn" thì phải còn để sửa. */
+    var kkGoTay by mutableStateOf("")
     var kkKetQua by mutableStateOf<KetQuaKK?>(null); private set
     var kkMoc by mutableStateOf<MocNhap?>(null)
     var kkSoCuon by mutableStateOf("")
@@ -519,9 +523,9 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var kkLoc by mutableStateOf("tat_ca")
     var kkChiTiet by mutableStateOf<ChiTietKK?>(null); private set
     var kkTrang by mutableStateOf(1)
-    val kkQuetDuoc get()=screen=="KK-03" && kiemKeBat && kk?.coQuyen==true && !busy && pending==null && !journalFault
+    val kkQuetDuoc get()=screen=="KK-03" && kiemKeBat && kk?.coQuyen==true && !busy && pending==null && !journalFault && !dangGoQr
     private fun resetKK(){kk=null;kkMoiTai=false;kkHoiJob?.cancel();kkTimJob?.cancel();kkTungTem=true;kkGeneration++;boManNhapKK();kkDanhSach=emptyList();kkChiTiet=null}
-    private fun boManNhapKK(){kkQr="";kkKetQua=null;kkMoc=null;kkSoCuon="";kkLanDem=null;kkCach="";kkKhaiBao=KhaiBaoMoi();kkTuKhoa="";kkGoiY=emptyList();kkSanPham=null}
+    private fun boManNhapKK(){kkGoTay="";kkQr="";kkKetQua=null;kkMoc=null;kkSoCuon="";kkLanDem=null;kkCach="";kkKhaiBao=KhaiBaoMoi();kkTuKhoa="";kkGoiY=emptyList();kkSanPham=null}
     private suspend fun taiKK()=DocKK.trangThai(request("api/kiem-ke/trang-thai"))
     /** Mỗi lần về màn chính hỏi lại trạng thái; lỗi thì màn chính giữ như hiện trạng (anh Bill chốt 22/12). */
     fun vaoManChinh(){
@@ -546,9 +550,11 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val (b,veNha)=if(e is ApiError)ChuKK.baoLoi(e.status,e.code,e.message.orEmpty(),kkQr,kk?.maDot.orEmpty(),tieuDe) else ChuKK.baoLoi(null,"","",kkQr,kk?.maDot.orEmpty(),tieuDe)
         baoKK(b);if(veNha){boManNhapKK();kkGeneration++;show("02")} else if(e is ApiError && !ChuKK.chuaBiet(e.status,e.code))biTuChoi()
     }
-    private suspend fun quetVaMoKK(qr:String){
+    private suspend fun quetVaMoKK(qr:String,goTay:Boolean=false){
         val dot=dotKK();kkQr=qr
         val k=try{DocKK.ketQua(request("api/kiem-ke/quet",obj("dot_id" to dot,"qr" to qr,"quet_tung_tem" to kkTungTem)))}catch(e:Exception){loiGhiKK(e);return}
+        // Gõ tay: ghi xong thì xóa chữ để gõ cuộn tiếp; không tìm thấy thì giữ để sửa. Sang màn nhập khác thì bỏ.
+        if(if(k.ketQua=="CAN_NHAP")!(goTay && k.man=="KHONG_TIM_THAY") else goTay && k.ketQua=="DA_GHI")kkGoTay=""
         if(k.ketQua!="CAN_NHAP"){baoKK(ChuKK.baoQuet(k));kkQr="";capNhatSoKK();return}
         val dt=k.doiTuong!!;val d=k.dong;kkKetQua=k
         when(k.man){
@@ -562,11 +568,11 @@ class AppModel(app: Application): AndroidViewModel(app) {
             }
         }
     }
-    fun quetKK(raw:String,generation:Long=kkGeneration){
+    fun quetKK(raw:String,generation:Long=kkGeneration,goTay:Boolean=false){
         if(!kkQuetDuoc || generation!=kkGeneration)return
         run{
             val qr=raw.trim();require(qr.isNotEmpty() && qr.length<=2000 && qr.none{it.isISOControl()}){"Mã QR không hợp lệ."}
-            kkGeneration++;quetVaMoKK(qr)
+            kkGeneration++;quetVaMoKK(qr,goTay)
         }
     }
     private fun ghiKK(path:String,body:JSONObject,tieuDeLoi:String="Lưu thất bại",biTuChoi:()->Unit={},thanhCong:(KetQuaKK)->BaoKK)=run{
@@ -632,7 +638,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     private fun backKK(){
         when(screen){
             "KK-03"->{boManNhapKK();kkGeneration++;show("02")}
-            "KK-05","KK-06","KK-10","KK-12","KK-08"->{boManNhapKK();kkGeneration++;show("KK-03");viewModelScope.launch{capNhatSoKK()}}
+            "KK-05","KK-06","KK-10","KK-12","KK-08"->{val giu=if(screen=="KK-12")kkGoTay else "";boManNhapKK();kkGoTay=giu;kkGeneration++;show("KK-03");viewModelScope.launch{capNhatSoKK()}}
             "KK-09"->{kkChiTiet=null;show("KK-08");run{taiDanhSachKK()}}
         }
     }

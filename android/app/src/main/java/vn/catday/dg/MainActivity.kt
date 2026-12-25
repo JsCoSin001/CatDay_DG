@@ -103,7 +103,7 @@ class MainActivity: ComponentActivity() {
             return super.dispatchKeyEvent(event)
         }
         b4Scanner.reset();b4LastGeneration=-1L
-        // Kiểm kê: chỉ màn quét KK-03 nhận mã từ đầu đọc; các màn nhập để phím đi vào ô đang gõ, không quét chồng.
+        // Kiểm kê: chỉ màn quét KK-03 nhận mã từ đầu đọc (đang gõ ô nội dung QR thì phím đi vào ô); các màn nhập để phím đi vào ô đang gõ, không quét chồng.
         if(model.screen=="KK-03"){
             scanner.clear()
             if(kkLastGeneration!=model.kkGeneration){kkScanner.invalidate();kkLastGeneration=model.kkGeneration}
@@ -111,12 +111,12 @@ class MainActivity: ComponentActivity() {
             val c=event.unicodeChar
             if(enter || c>=32 && c!=127 || event.isPrintingKey){
                 if(event.action==KeyEvent.ACTION_DOWN){val raw=kkScanner.key(c,enter,event.eventTime,model.kkQuetDuoc);if(raw!=null)model.quetKK(raw)}
-                return true
+                return if(model.dangGoQr && !model.busy)super.dispatchKeyEvent(event) else true
             }
             return super.dispatchKeyEvent(event)
         }
         kkScanner.reset();kkLastGeneration=-1L
-        if(model.screen!="04" || model.busy){scanner.clear();return super.dispatchKeyEvent(event)}
+        if(model.screen!="04" || model.busy || model.dangGoQr){scanner.clear();return super.dispatchKeyEvent(event)}
         if(event.action==KeyEvent.ACTION_DOWN){
             if(event.eventTime-lastKeyTime>1500)scanner.clear()
             lastKeyTime=event.eventTime
@@ -233,7 +233,7 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
     }}}}
     if(m.coPhamVi){Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={m.changePage(m.page-1)},enabled=!m.busy&&m.page>1){Text("‹ Trước")};Spacer(Modifier.weight(1f));Small("${m.page}/${m.lastPage} · ${m.count}");Spacer(Modifier.weight(1f));TextButton(onClick={m.changePage(m.page+1)},enabled=!m.busy&&m.page<m.lastPage){Text("Sau ›")}}}
 }}
-@Composable private fun Scan(m:AppModel){var camera by remember{mutableStateOf(false)};val context=LocalContext.current;val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){camera=it};Frame(m,"Quét QR",footer={Secondary(if(camera)"Dừng camera" else "Dùng camera dự phòng",!m.busy){if(camera)camera=false else if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)camera=true else permission.launch(Manifest.permission.CAMERA)};Secondary("HỦY",!m.busy,m::back)}){Panel{Small("Phạm vi kế hoạch");Heading(m.keHoachQuet?.let{id->m.plans.firstOrNull{it.optLong("id")==id}?.s("ma_ke_hoach")?:"Kế hoạch #$id"}?:"Toàn bộ kế hoạch")};if(camera){NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={camera=false;m.resolve(it)})}else{Column(Modifier.fillMaxWidth().heightIn(min=260.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text("▣",fontSize=92.sp,color=Blue);Heading("Sẵn sàng quét QR");Text("Hướng đầu đọc vào tem cuộn dây và nhấn nút quét vật lý trên POS.",textAlign=TextAlign.Center,color=Muted)}}}}
+@Composable private fun Scan(m:AppModel){var camera by remember{mutableStateOf(false)};var qr by remember{mutableStateOf("")};val focus=LocalFocusManager.current;val context=LocalContext.current;val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){camera=it};Frame(m,"Quét QR",footer={Secondary(if(camera)"Dừng camera" else "Dùng camera dự phòng",!m.busy){focus.clearFocus();if(camera)camera=false else if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)camera=true else permission.launch(Manifest.permission.CAMERA)};Secondary("HỦY",!m.busy,m::back)}){Panel{Small("Phạm vi kế hoạch");Heading(m.keHoachQuet?.let{id->m.plans.firstOrNull{it.optLong("id")==id}?.s("ma_ke_hoach")?:"Kế hoạch #$id"}?:"Toàn bộ kế hoạch")};ONhapQr(m,qr,{qr=it},"cuontp;...",{m.dangGoQr=it},khiGo={camera=false}){m.resolve(it)};if(camera){NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={camera=false;m.resolve(it)})}else{Column(Modifier.fillMaxWidth().heightIn(min=260.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){Text("▣",fontSize=92.sp,color=Blue);Heading("Sẵn sàng quét QR");Text("Hướng đầu đọc vào tem cuộn dây và nhấn nút quét vật lý trên POS.",textAlign=TextAlign.Center,color=Muted)}}}}
 @Composable private fun ScanResult(m:AppModel){Frame(m,"Thực hiện kế hoạch",footer={Secondary("Hủy và quét lại",!m.busy,m::back)}){val s=m.source;Panel{Heading("QR hợp lệ");DataLine("Loại cuộn",if(m.isPartial)"Cuộn lẻ" else "Cuộn chẵn");if(s!=null)Small(s.s("raw_qr"))};val candidates=m.scan?.items("candidate_contexts").orEmpty();if(candidates.size>1)Combo("Chọn kế hoạch / vật tư",m.context,candidates,{it.o("plan").s("ma_ke_hoach")+" · "+it.o("item").s("product_name")},!m.busy,onSelect=m::chooseContext);m.item?.let{Panel{Heading(it.s("product_name"));Small(m.context!!.o("plan").s("ma_ke_hoach"));DataLine("Chiều dài",if(m.isPartial)"${kotlin.math.abs(s!!.o("partial").getLong("SoCuoi")-s.o("partial").getLong("SoDau"))} m" else "${s!!.s("chieu_dai_1cuon")} m")}};if("TAKE_WHOLE_REEL" in m.actions)Secondary("LẤY NGUYÊN CUỘN",!m.busy){m.chooseAction("TAKE_WHOLE_REEL")};m.actions.firstOrNull{it.startsWith("CUT_")}?.let{a->Primary("CẮT LẺ",!m.busy){m.chooseAction(a)}}}}
 @Composable private fun Whole(m:AppModel){val i=m.item;Frame(m,"Lấy nguyên cuộn",footer={Primary("LƯU",!m.busy&&m.pending==null,true,m::saveWhole);Secondary("Hủy",!m.busy,m::back)}){if(i!=null)Panel{Heading(i.s("product_name"));Small(m.context!!.o("plan").s("ma_ke_hoach"));Small("Chiều dài một cuộn");Text(i.s("standard_length")+" m",fontSize=36.sp,color=Blue,fontWeight=FontWeight.Bold);DataLine("Kế hoạch",i.s("whole_required"));DataLine("Đã lấy",i.s("whole_done"));DataLine("Còn lại",(i.optInt("whole_required")-i.optInt("whole_done")).toString())};Panel{Small("Lần này lấy");Text("1 CUỘN",fontSize=30.sp,color=Blue,fontWeight=FontWeight.Bold)};Row(verticalAlignment=Alignment.CenterVertically){Checkbox(m.continuous,{m.continuous=it},enabled=!m.busy);Text("Quét liên tiếp sau khi lưu")}}}
 @Composable private fun Markers(m:AppModel){val partial=m.screen=="07B";val mk=if(partial)m.markers else Rules.fullMarkers(m.source?.optLong("chieu_dai_1cuon")?:0,Rules.marker(m.firstEnd),m.firstDirection);Frame(m,"Thông số cuộn dây",footer={Primary("XÁC NHẬN",mk!=null&&!m.busy){m.confirmReel()};Secondary("Hủy và quét lại",!m.busy,m::back)}){Panel{Heading(m.item?.s("product_name").orEmpty());Small(if(partial)"Cuộn lẻ" else "Cuộn chẵn · ${m.source?.s("chieu_dai_1cuon")} m")};if(!partial){Field("Nhập số cuối",m.firstEnd,{m.firstEnd=it},!m.busy,number=true);Heading("Chọn chiều cuộn");Row(horizontalArrangement=Arrangement.spacedBy(Cach)){FilterChip(m.firstDirection==1,{m.firstDirection=1},{Text("Chiều thuận")},enabled=!m.busy);FilterChip(m.firstDirection==-1,{m.firstDirection=-1},{Text("Chiều nghịch")},enabled=!m.busy)}};Panel{DataLine("Số đầu",mk?.start?.toString()?:"—");DataLine("Số cuối",mk?.end?.toString()?:"—");DataLine("Chiều cuộn",mk?.let{if(it.direction==1)"Thuận" else "Nghịch"}?:"—");DataLine("Chiều dài còn lại",mk?.let{"${fmt(it.remaining)} m"}?:"—")};if(partial)Small("Thông tin từ database · Chỉ đọc")}}
@@ -322,24 +322,26 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 }
 
 
-/** Nguồn quét thứ ba của B4, cạnh camera và đầu đọc: nhập đủ nội dung QR của tem rồi đi đúng đường resolveB4. */
-@Composable private fun ONhapQr(m:AppModel,khiGo:()->Unit){
+/**
+ * Nguồn quét thứ ba, cạnh camera và đầu đọc: nhập đủ nội dung QR của tem rồi đi đúng đường quét của màn (gui).
+ * datGo báo con trỏ vào/ra ô để màn khóa hoặc mở lại đường quét của đầu đọc.
+ */
+@Composable private fun ONhapQr(m:AppModel,qr:String,doiQr:(String)->Unit,goiY:String,datGo:(Boolean)->Unit,quetDuoc:Boolean=true,moSan:Boolean=false,khiGo:()->Unit,gui:(String)->Unit){
     val focus=LocalFocusManager.current
-    var qr by remember{mutableStateOf("")}
     var dangGo by remember{mutableStateOf(false)}
-    val duoc=qr.isNotBlank()&&!m.busy&&m.b4.canScan
-    fun kiemTra(){if(!duoc)return;focus.clearFocus();m.b4SearchFocused=false;m.resolveB4(qr)}
+    val duoc=qr.isNotBlank()&&!m.busy&&quetDuoc
+    fun kiemTra(){if(!duoc)return;focus.clearFocus();datGo(false);gui(qr)}
     BackHandler(dangGo){focus.clearFocus()}
     // Thu gọn sẵn; chữ đang nhập giữ lại khi thu gọn.
-    Collapsible("Nhập nội dung QR (khi đầu đọc lỗi)"){
+    Collapsible("Nhập nội dung QR (khi đầu đọc lỗi)",moSan){
         // Thu gọn lúc đang gõ thì ô biến mất mà không báo mất con trỏ: tự mở lại đường quét cho đầu đọc.
-        DisposableEffect(Unit){onDispose{if(dangGo){dangGo=false;m.b4SearchFocused=false}}}
+        DisposableEffect(Unit){onDispose{if(dangGo){dangGo=false;datGo(false)}}}
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(Cach)){
-            OutlinedTextField(qr,{qr=it.take(2000)},enabled=!m.busy,singleLine=true,placeholder={Text("xuat;v1;le;...",maxLines=1)},
-                trailingIcon=if(qr.isNotEmpty()){{TextButton(onClick={qr=""}){Text("×",fontSize=20.sp)}}} else null,
+            OutlinedTextField(qr,{doiQr(it.take(2000))},enabled=!m.busy,singleLine=true,placeholder={Text(goiY,maxLines=1)},
+                trailingIcon=if(qr.isNotEmpty()){{TextButton(onClick={doiQr("")}){Text("×",fontSize=20.sp)}}} else null,
                 keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,keyboardType=KeyboardType.Ascii,imeAction=ImeAction.Go),keyboardActions=KeyboardActions(onGo={kiemTra()}),shape=RoundedCornerShape(8.dp),
                 // Giữ phím Back lại như ô tìm kế hoạch: chỉ thôi gõ, không rời màn.
-                modifier=Modifier.weight(1f).onPreviewKeyEvent{if(it.key==Key.Back){if(it.type==KeyEventType.KeyUp)focus.clearFocus();true}else false}.onFocusChanged{if(it.isFocused!=dangGo){dangGo=it.isFocused;m.b4SearchFocused=it.isFocused;if(it.isFocused)khiGo()}})
+                modifier=Modifier.weight(1f).onPreviewKeyEvent{if(it.key==Key.Back){if(it.type==KeyEventType.KeyUp)focus.clearFocus();true}else false}.onFocusChanged{if(it.isFocused!=dangGo){dangGo=it.isFocused;datGo(it.isFocused);if(it.isFocused)khiGo()}})
             Button(onClick=::kiemTra,enabled=duoc,modifier=Modifier.heightIn(min=56.dp),shape=RoundedCornerShape(8.dp),contentPadding=PaddingValues(horizontal=12.dp)){Text("KIỂM TRA",fontWeight=FontWeight.SemiBold)}
         }
     }
@@ -366,7 +368,7 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
             var chu by remember{mutableStateOf("")}
             OGoiY("Tìm kế hoạch",p?.code.orEmpty(),chu,{chu=it;m.goiYB4(it)},m.b4GoiY,{it.code},{it.customer},!m.busy,m.b4DangTim,m.b4TimLoi,"Nhập mã, hoặc All để xem hết",!Rules.laTatCa(chu),khiGo={m.b4SearchFocused=it;if(it){camera=false;m.lamMoiB4()}}){camera=false;m.chooseB4Plan(it)}
         }
-        if(p!=null)key(p.id){ONhapQr(m){camera=false}}
+        if(p!=null)key(p.id){var qr by remember{mutableStateOf("")};ONhapQr(m,qr,{qr=it},"xuat;v1;le;...",{m.b4SearchFocused=it},state.canScan,khiGo={camera=false}){m.resolveB4(it)}}
         if(camera&&m.b4ScanAllowed)key(generation){NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={raw->if(camera && generation==m.b4Generation && m.b4ScanAllowed){camera=false;m.resolveB4(raw,generation)}})}
         if(p!=null)Panel{
             Heading("Tiến độ xuất kho")
@@ -441,13 +443,19 @@ private fun fmt(n:Long)=NumberFormat.getIntegerInstance(Locale.forLanguageTag("v
 private fun tenChieu(c:Int)=if(c<0)"Nghịch (số giảm dần)" else "Thuận (số tăng dần)"
 @Composable private fun KiemKeQuet(m:AppModel){
     var camera by remember{mutableStateOf(false)};val context=LocalContext.current;val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){camera=it};val kk=m.kk
-    Frame(m,"Kiểm kê kho",footer={Primary("DÒNG TÔI ĐÃ QUÉT (${kk?.soDong?:0})",!m.busy,action=m::moDanhSachKK);Secondary(if(camera)"Dừng camera" else "Dùng camera dự phòng",!m.busy){if(camera)camera=false else if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)camera=true else permission.launch(Manifest.permission.CAMERA)}}){
+    val focus=LocalFocusManager.current;var hoiGhi by remember{mutableStateOf("")}
+    Frame(m,"Kiểm kê kho",footer={Primary("DÒNG TÔI ĐÃ QUÉT (${kk?.soDong?:0})",!m.busy,action=m::moDanhSachKK);Secondary(if(camera)"Dừng camera" else "Dùng camera dự phòng",!m.busy){focus.clearFocus();if(camera)camera=false else if(ContextCompat.checkSelfPermission(context,Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)camera=true else permission.launch(Manifest.permission.CAMERA)}}){
         Panel{Row(verticalAlignment=Alignment.CenterVertically){Heading("Đợt ${kk?.maDot.orEmpty()}");Spacer(Modifier.weight(1f));Text("Đang kiểm kê",fontSize=12.sp,fontWeight=FontWeight.SemiBold,color=Color(0xFF146C43),modifier=Modifier.background(Color(0xFFE3F4EA),RoundedCornerShape(999.dp)).padding(horizontal=10.dp,vertical=4.dp))};Small("Người quét: ${m.user?.s("username").orEmpty()} · Bạn đã quét ${kk?.soLan?:0} tem, ${kk?.soDong?:0} dòng")}
         Row(Modifier.fillMaxWidth().heightIn(min=44.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).clickable(enabled=!m.busy){m.kkTungTem=!m.kkTungTem}.padding(horizontal=12.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Checkbox(m.kkTungTem,{m.kkTungTem=it},enabled=!m.busy);Column(verticalArrangement=Arrangement.spacedBy(2.dp)){Text("Quét từng tem",fontSize=15.sp,fontWeight=FontWeight.SemiBold);Small(if(m.kkTungTem)"Mỗi tem quét được tính là 1 cuộn chẵn" else "Quét 1 tem đại diện rồi nhập số cuộn đếm được")}}
+        ONhapQr(m,m.kkGoTay,{m.kkGoTay=it},"cuontp;...",{m.dangGoQr=it},moSan=m.kkGoTay.isNotEmpty(),khiGo={camera=false}){if(ChuKK.phaiHoiLai(it,m.kkTungTem))hoiGhi=it.trim() else m.quetKK(it,goTay=true)}
         if(camera)NativeCamera(Modifier.fillMaxWidth().height(300.dp),onScan={camera=false;m.quetKK(it)})
         else Column(Modifier.fillMaxWidth().heightIn(min=220.dp).background(Color.White,RoundedCornerShape(12.dp)).border(1.dp,Line,RoundedCornerShape(12.dp)).padding(16.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterVertically)){Text("▣",fontSize=64.sp,color=Blue);Text("Sẵn sàng quét QR",fontSize=18.sp,fontWeight=FontWeight.SemiBold);Text("Hướng đầu đọc vào tem và nhấn nút quét trên máy POS. Mỗi cuộn chỉ quét một tem.",fontSize=13.sp,color=Muted,textAlign=TextAlign.Center)}
     }
+    // Hộp hỏi là cửa sổ riêng: chặn mọi phím cứng (trừ Back) để đầu đọc POS không tự chọn "Có".
+    if(hoiGhi.isNotEmpty())AlertDialog(onDismissRequest={hoiGhi=""},modifier=Modifier.onPreviewKeyEvent{it.key!=Key.Back},title={Heading("Ghi cuộn này vào kiểm kê?")},
+        text={Column(verticalArrangement=Arrangement.spacedBy(Cach)){Text(hoiGhi,fontSize=17.sp,fontWeight=FontWeight.Bold,color=Ink);Small("So từng ký tự với tem. Bấm Có là tính 1 cuộn.")}},
+        confirmButton={TextButton(onClick={val q=hoiGhi;hoiGhi="";m.quetKK(q,goTay=true)},enabled=!m.busy){Text("Có",fontWeight=FontWeight.SemiBold)}},dismissButton={TextButton(onClick={hoiGhi=""}){Text("Không, sửa lại",fontWeight=FontWeight.SemiBold)}})
 }
 @Composable private fun KiemKeMoc(m:AppModel){
     val dt=m.kkKetQua?.doiTuong;val h=dt?.heThong;val mo=m.kkMoc;val le=m.screen=="KK-05"

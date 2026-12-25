@@ -154,3 +154,11 @@ Chữ trên máy thật dùng phông có sẵn của Android, nên nét chữ kh
 - Tem nhiệt phai khi gặp nắng, nóng.
 - `AppModel.kt`, `MainActivity.kt` và `WorklistPageRepository.php` đang có sửa đổi khác **chưa commit** trong thư mục. Phần này viết tiếp lên trên, không ghi đè.
 - Cập nhật **máy chủ trước, app sau**. App cũ chạy bình thường với máy chủ mới. App mới gặp máy chủ cũ thì vẫn tự in khi cắt, chỉ ẩn nút IN LẠI TEM.
+
+## 9. Đổi sang giấy cuộn liền (anh Bill chốt 25/12)
+
+Máy Swift 2 Ultra thật dùng giấy cuộn liền rộng 50 mm, xé tay, không phải tem rời 100 × 50 mm có khe. Mục này thay phần giấy ở mục 5, 7 và 8; mẫu tem, nội dung QR và cách hoạt động giữ nguyên.
+
+- `MayIn.kt` dùng chế độ giấy cuộn (`setPrinterMode(0)`), in cả ảnh tem dài 100 mm bằng `printBitmap`, rồi đẩy thêm `DAY_GIAY` để xé không phạm vào tem.
+- Tài liệu iMin ghi trái nhau mã nào của `onPrintResult` là in được, nên app coi đó là đã in xong rồi đọc `printerStatus` để biết có lỗi không.
+- Cần kiểm trên máy thật: đoạn đẩy giấy, độ đậm, tem có lệch mép, các mã lỗi.

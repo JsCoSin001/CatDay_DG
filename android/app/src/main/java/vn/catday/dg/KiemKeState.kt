@@ -182,6 +182,8 @@ object ChuKK {
         code=="KIEM_KE_MA_KHONG_RIENG"->BaoKK(MucBao.LOI,"Không ghi được: mã không phân biệt từng cuộn",message) to false
         else->BaoKK(MucBao.LOI,tieuDe,message) to false
     }
+    /** Mã gõ tay sẽ được ghi ngay, không qua màn nhập: phải hỏi lại, vì máy chủ không kiểm phần riêng của từng cuộn trên tem cuontp. */
+    fun phaiHoiLai(qr:String,tungTem:Boolean):Boolean{val p=qr.trim().split(';');return tungTem && p[0].trim().equals("cuontp",true) && p.getOrNull(3)?.isNotBlank()==true}
     private fun mocPhu(d:DongKK)=if(d.soDau!=null && d.soCuoi!=null)"Mốc ${d.soDau} → ${d.soCuoi}"+(if(d.soCuoi<d.soDau)" · giảm" else "") else ""
     fun dongHien(d:DongKK):DongHien{
         val ten=d.sanPham?.ma.orEmpty()

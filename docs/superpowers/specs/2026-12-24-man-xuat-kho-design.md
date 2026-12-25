@@ -132,3 +132,20 @@ Cài app và cập nhật máy chủ `192.168.4.12` trước sau đều được
 ## 8. Ngoài phạm vi
 
 Màn kiểm tra trước khi xác nhận (B4-02), màn phục hồi, màn Cắt/lấy dây, nội dung tem in từ C#.
+
+## 9. Bổ sung: ô nhập nội dung QR ở màn Cắt/lấy dây và Kiểm kê
+
+Người dùng yêu cầu và duyệt giao diện 24/12: mọi màn quét QR đều có ô này, hiển thị và hoạt động như mục 3.3. Chỉ sửa app, không sửa máy chủ và cơ sở dữ liệu.
+
+| # | Nội dung | Nguồn |
+|---|---|---|
+| 1 | Màn quét của Cắt/lấy dây (04) và của Kiểm kê (KK-03) giữ khung "Sẵn sàng quét QR", ô nhập nằm ngay trên khung | Người dùng (1A) |
+| 2 | Kiểm kê đang bật "Quét từng tem", gõ tay tem `cuontp` có phần riêng của cuộn thì hỏi "Ghi cuộn này vào kiểm kê?" Có/Không rồi mới ghi. Lý do: mã này được ghi ngay, và máy chủ không kiểm tra phần riêng nên gõ nhầm sẽ đếm thêm cuộn không có thật | Người dùng (2A) |
+| 3 | Kiểm kê ghi xong một cuộn gõ tay thì xóa chữ, ô vẫn mở, con trỏ rời ô để đầu đọc quét được ngay | Người dùng (3A) |
+| 4 | Gõ tay mà sang màn "Không tìm thấy cuộn" thì bỏ qua sẽ quay lại với ô đang mở, còn nguyên mã để sửa | Người dùng (4A) |
+
+- Mã quét bằng đầu đọc hoặc camera không bị hỏi lại, giữ nguyên như cũ.
+- Con trỏ đang ở trong ô thì phím của đầu đọc đi vào ô, không quét chồng; chạm vào ô thì camera tắt.
+- Rời màn quét theo cách khác mục 4 thì ô trống và thu gọn như màn xuất kho.
+
+**Cách làm:** dùng chung một hàm `ONhapQr` cho ba màn. Các cách khác đã bỏ: chép ô thành ba bản riêng (sửa một nơi phải sửa ba nơi), tự đưa con trỏ vào ô khi mở màn (đầu đọc sẽ không quét được bình thường).
