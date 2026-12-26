@@ -14,4 +14,15 @@ class RulesTest {
     }
     @Test fun tuKhoaAll(){listOf("All","all","ALL"," all ").forEach{assertTrue(Rules.laTatCa(it))};listOf("","al","all1","a ll").forEach{assertFalse(Rules.laTatCa(it))}}
     @Test fun planParser(){assertEquals(listOf(100L,200L),Rules.cuts("100; 200;"));assertNull(Rules.cuts("100;;200"));assertNull(Rules.cuts("100;0"));assertNull(Rules.cuts("2147483647;1"))}
+    @Test fun lotTuTemVaNgayViet() {
+        assertEquals("266362", Rules.lotTuTem(" cuontp;266362;1000;A "))
+        assertEquals("E1-256924/5-04", Rules.lotTuTem("E1-256924/5-04"))
+        assertEquals("E4-265803/5-06-00", Rules.lotTuTem("E4-265803/5-06-00; Dây điện mềm 4x2.5mm2"))
+        assertEquals("", Rules.lotTuTem("cuontp;"))
+        assertEquals("26/12/2026", Rules.ngayViet("2026-12-26"))
+        val l = LocViec(soKh = "KH1", nguoi = "60", tenNguoi = "An", ngay = "2026-12-26")
+        assertEquals(listOf("so_kh" to "KH1", "nguoi" to "60", "ngay" to "2026-12-26"), l.muc)
+        assertEquals(LocViec(soKh = "KH1", ngay = "2026-12-26"), l.bo("nguoi"))
+        assertFalse(LocViec().co)
+    }
 }

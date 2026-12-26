@@ -15,7 +15,7 @@ enum class TrangThaiIn{CHO,DANG_IN,XONG,LOI}
 /**
  * Một tem trong hàng chờ. khoa: cùng đoạn cắt thì cùng khóa; tem cuộn còn lại theo cuộn và lần cắt cuối.
  * tem null là chưa có dữ liệu, lấy từ máy chủ bằng lichSu ngay trước khi in.
- * tuThe: bấm in lại từ thẻ đã thực hiện, xong thì báo nổi chứ không hiện ở khung trạng thái.
+ * tuThe: bấm in lại từ thẻ đã thực hiện.
  */
 data class ViecIn(val khoa:String,val ten:String,val phu:String,val tem:LabelPayload?,val lichSu:Long=0,val tuThe:Boolean=false,val trangThai:TrangThaiIn=TrangThaiIn.CHO,val loi:String=""){
     val dangCho get()=trangThai==TrangThaiIn.CHO || trangThai==TrangThaiIn.DANG_IN
@@ -35,9 +35,9 @@ object ChuIn{
     fun tuChoi(e:Exception)=e is ApiError && e.code in TU_CHOI
 }
 
-/** Gọi trên cùng một luồng (màn hình). layTem hỏi máy chủ; xongThe (in được hay lỗi), tuChoi để màn hình báo nổi. */
+/** Gọi trên cùng một luồng (màn hình). layTem hỏi máy chủ; xongThe (đã in được), tuChoi để màn hình báo nổi; tem lỗi nằm lại trong viec. */
 class HangChoIn(private val scope:CoroutineScope,private val may:LabelPrintService,private val layTem:suspend (Long)->LabelPayload,
-    private val xongThe:(ViecIn)->Unit={},private val tuChoi:(ViecIn,String)->Unit={_,_->},private val hanMs:Long=10_000){
+    private val xongThe:(ViecIn)->Unit={},private val tuChoi:(ViecIn,String)->Unit={_,_->},private val hanMs:Long=15_000){
     private val ds=MutableStateFlow<List<ViecIn>>(emptyList())
     val viec=ds.asStateFlow()
     /** Lần cắt đã tự in, để phục hồi giao dịch hai lần không ra hai tem. */
@@ -51,6 +51,8 @@ class HangChoIn(private val scope:CoroutineScope,private val may:LabelPrintServi
     }
     fun them(v:ViecIn){if(ds.value.none{it.khoa==v.khoa && it.dangCho})xep(v)}
     fun inLai(khoa:String){ds.value.firstOrNull{it.khoa==khoa && !it.dangCho}?.let{xep(it.copy(trangThai=TrangThaiIn.CHO,loi=""))}}
+    /** Người dùng bấm BỎ QUA: thôi, không in tem này nữa. */
+    fun bo(khoa:String){ds.update{l->l.filterNot{it.khoa==khoa && !it.dangCho}}}
     /** Cuộn vừa bị cắt tiếp: tem cuộn còn lại chưa in ghi số mét cũ, bỏ đi. */
     fun boCuon(cuon:Long){ds.update{l->l.filterNot{it.khoa.startsWith(ViecIn.dauCuon(cuon)) && it.trangThai!=TrangThaiIn.DANG_IN}}}
     fun xoa(){vong?.cancel();vong=null;daTuIn.clear();ds.value=emptyList()}
@@ -74,6 +76,6 @@ class HangChoIn(private val scope:CoroutineScope,private val may:LabelPrintServi
         val cau=if(traLoi)loi else ChuIn.QUA_GIO
         val sau=v.copy(tem=tem,trangThai=if(cau==null)TrangThaiIn.XONG else TrangThaiIn.LOI,loi=cau.orEmpty())
         doi(v.khoa){sau}
-        if(v.tuThe)xongThe(sau)
+        if(cau==null)xongThe(sau)
     }
 }

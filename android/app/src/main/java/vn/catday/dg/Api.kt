@@ -28,6 +28,8 @@ class Api(endpoint: String) {
         }
         override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(cookies) { cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) } }
     }).followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        // Không giữ kết nối rảnh: máy chủ tự đóng nó sau vài giây, yêu cầu kế tiếp gửi vào kết nối đã chết là lỗi (đăng nhập lần đầu không được).
+        .connectionPool(ConnectionPool(0,1,TimeUnit.MILLISECONDS))
         .connectTimeout(12,TimeUnit.SECONDS).readTimeout(40,TimeUnit.SECONDS).writeTimeout(40,TimeUnit.SECONDS).callTimeout(60,TimeUnit.SECONDS).build()
     /** Hủy cả yêu cầu nền đang chạy, để phản hồi về muộn không ghi cookie của phiên cũ đè lên phiên mới. */
     fun clear() { client.dispatcher.cancelAll(); synchronized(cookies){cookies.clear()}; csrf="" }

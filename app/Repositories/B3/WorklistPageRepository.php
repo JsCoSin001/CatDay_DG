@@ -10,8 +10,23 @@ class WorklistPageRepository
 {
     private const PAGE_SIZE = 10;
 
-    /** $planIds: chỉ lấy các kế hoạch này; null là mọi kế hoạch của người dùng. */
-    public function page(int $userId, ?array $planIds, string $section, int $page): array
+    /** Người đang được giao kế hoạch còn hiệu lực, cho ô "Người cắt/lấy" của bộ lọc. */
+    public function nguoiCat(): array
+    {
+        return array_map(fn ($r) => ['id' => (int) $r->id, 'ten' => $r->ten], DB::select(<<<'SQL'
+            SELECT U.user_id AS id, COALESCE(NULLIF(TRIM(U.name), ''), U.username) AS ten
+            FROM users AS U
+            WHERE EXISTS (SELECT 1 FROM KeHoach AS K WHERE K.Users_id = U.user_id AND K.TrangThai = 'ACTIVE')
+            ORDER BY ten, id
+            SQL));
+    }
+
+    /**
+     * $userId: việc của người này; null là của mọi người.
+     * $planIds: chỉ lấy các kế hoạch này; null là mọi kế hoạch.
+     * $loc: so_kh, lot (khớp một phần), ngay (YYYY-MM-DD: ngày kế hoạch, riêng việc đã thực hiện là ngày cắt/lấy).
+     */
+    public function page(?int $userId, ?array $planIds, string $section, int $page, array $loc = []): array
     {
         $completed = $section === 'completed';
         if (!$completed) {
@@ -28,8 +43,11 @@ class WorklistPageRepository
             : 'D.MaCuon AS lot, D.SoDau AS before_start, D.SoCuoi AS before_end,
                NULL AS cut_start, NULL AS cut_end, NULL AS after_start, NULL AS after_end';
         $join = $completed ? 'LichSuCat AS D ON D.id = R.history_id' : 'TonCuonLe AS D ON D.id = R.partial_id';
-        $sql = $this->workRows($completed, $planIds === null ? null : count($planIds)).<<<SQL
-            , totals AS (
+        [$dieuKien, $giaTriLoc] = $this->dieuKienLoc($completed, $loc);
+        $sql = $this->workRows($completed, $userId !== null, $planIds === null ? null : count($planIds)).<<<SQL
+            , work_rows AS (
+                SELECT W.* FROM all_rows AS W $dieuKien
+            ), totals AS (
                 SELECT COUNT(*) AS total FROM work_rows
             ), bounds AS (
                 SELECT total, MAX(1, (total + $size - 1) / $size) AS last_page FROM totals
@@ -39,13 +57,14 @@ class WorklistPageRepository
                 SELECT * FROM work_rows ORDER BY $order LIMIT $size
                 OFFSET (SELECT (page - 1) * $size FROM pagination)
             )
-            SELECT R.*, P.total, P.page, P.last_page, $details
+            SELECT R.*, COALESCE(NULLIF(TRIM(U.name), ''), U.username) AS nguoi_cat, P.total, P.page, P.last_page, $details
             FROM pagination AS P
             LEFT JOIN page_rows AS R ON 1 = 1
             LEFT JOIN $join
+            LEFT JOIN users AS U ON U.user_id = R.nguoi_id
             ORDER BY $order
             SQL;
-        $records = DB::select($sql, [$userId, ...($planIds ?? []), $page]);
+        $records = DB::select($sql, [...($userId === null ? [] : [$userId]), ...($planIds ?? []), ...$giaTriLoc, $page]);
         $meta = $records[0];
         $total = (int) $meta->total;
 
@@ -57,8 +76,50 @@ class WorklistPageRepository
         ];
     }
 
-    private function workRows(bool $completed, ?int $planCount): string
+    /** Các ô đã nhập phải khớp tất cả. Việc cuộn chẵn chưa làm thì chưa có lot nên không khớp khi lọc theo lot. */
+    private function dieuKienLoc(bool $completed, array $loc): array
     {
+        $dk = [];
+        $gt = [];
+        if (($loc['so_kh'] ?? null) !== null) {
+            $dk[] = 'instr(lower(W.ma_ke_hoach), lower(?)) > 0';
+            $gt[] = $loc['so_kh'];
+        }
+        if (($loc['lot'] ?? null) !== null) {
+            $dk[] = $completed
+                ? '(EXISTS (SELECT 1 FROM LichSuCat AS LC WHERE LC.id = W.history_id AND '.$this->khopLot('LC.MaQuetThucTe').')
+                    OR (W.row_kind = 0 AND EXISTS (
+                        SELECT 1 FROM LichSuLayCuon AS LL
+                        JOIN TTCuonDay AS CD ON CD.id = LL.TTCuonDay_ID
+                        JOIN TTNhapKhoTP AS NK ON NK.id = CD.ThongTinNhapKho_ID
+                        JOIN TTThanhPham AS TP ON TP.id = NK.TTThanhPham_ID
+                        WHERE LL.QuyCachCuonChan_ID = W.row_id AND '.$this->khopLot('TP.MaBin').')))'
+                : 'EXISTS (SELECT 1 FROM TonCuonLe AS TL WHERE TL.id = W.partial_id AND '.$this->khopLot('TL.MaCuon').')';
+            $gt = [...$gt, ...array_fill(0, $completed ? 2 : 1, $loc['lot'])];
+        }
+        if (($loc['ngay'] ?? null) !== null) {
+            $dk[] = $completed
+                ? '(CASE WHEN W.row_kind = 0
+                    THEN EXISTS (SELECT 1 FROM LichSuLayCuon AS LN WHERE LN.QuyCachCuonChan_ID = W.row_id AND substr(LN.ThoiGianThucHien, 1, 10) = ?)
+                    ELSE substr(W.performed_at, 1, 10) = ? END)'
+                : 'substr(W.ngay_ke_hoach, 1, 10) = ?';
+            $gt = [...$gt, ...array_fill(0, $completed ? 2 : 1, $loc['ngay'])];
+        }
+
+        return [$dk ? 'WHERE '.implode(' AND ', $dk) : '', $gt];
+    }
+
+    /** Chỉ so phần lot của nội dung tem, để số mét, mã cuộn, tên sản phẩm không khớp nhầm: cuontp;<lot>;<dài>;<mã>, tem cũ <lot>; <tên>, còn lại cả chuỗi là lot. */
+    private function khopLot(string $cot): string
+    {
+        $phan = "CASE WHEN lower($cot) LIKE 'cuontp;%' THEN substr($cot, 8) ELSE $cot END";
+
+        return "instr(lower(substr($phan, 1, instr($phan || ';', ';') - 1)), lower(?)) > 0";
+    }
+
+    private function workRows(bool $completed, bool $motNguoi, ?int $planCount): string
+    {
+        $owner = $motNguoi ? 'K.Users_id = ? AND' : '';
         $scope = $planCount === null ? '' : 'AND K.id IN ('.implode(',', array_fill(0, $planCount, '?')).')';
         $wholeFilter = $completed ? 'taken >= required' : 'taken < required';
         $wholeTime = $completed ? 'MAX(L.ThoiGianThucHien)' : 'NULL';
@@ -77,28 +138,29 @@ class WorklistPageRepository
 
         return <<<SQL
             WITH items AS (
-                SELECT KH.id AS item_id, K.id AS ke_hoach_id, K.MaKeHoach AS ma_ke_hoach, SP.Ten AS ten_san_pham
+                SELECT KH.id AS item_id, K.id AS ke_hoach_id, K.MaKeHoach AS ma_ke_hoach, SP.Ten AS ten_san_pham,
+                    K.Users_id AS nguoi_id, K.NgayKeHoach AS ngay_ke_hoach
                 FROM KeHoach AS K
                 JOIN KeHoachHang AS KH ON KH.KeHoach_ID = K.id
                 JOIN DanhSachMaSP AS SP ON SP.id = KH.DanhSachMaSP_ID
-                WHERE K.Users_id = ? AND K.TrangThai = 'ACTIVE' $scope
+                WHERE $owner K.TrangThai = 'ACTIVE' $scope
             ), specs AS (
                 SELECT Q.id AS spec_id, I.item_id, I.ke_hoach_id, I.ma_ke_hoach, I.ten_san_pham,
-                    Q.ChieuDai1Cuon AS reel_length, Q.SoLuongCuonCanLay AS required,
+                    I.nguoi_id, I.ngay_ke_hoach, Q.ChieuDai1Cuon AS reel_length, Q.SoLuongCuonCanLay AS required,
                     COALESCE(SUM(L.SoLuong), 0) AS taken, $wholeTime AS last_taken_at
                 FROM items AS I
                 JOIN KeHoachHangQuyCachCuonChan AS Q ON Q.KeHoachHang_ID = I.item_id
                 LEFT JOIN LichSuLayCuon AS L ON L.QuyCachCuonChan_ID = Q.id
                 GROUP BY Q.id
-            ), work_rows AS (
-                SELECT 0 AS row_kind, spec_id AS row_id, ke_hoach_id, ma_ke_hoach, ten_san_pham,
+            ), all_rows AS (
+                SELECT 0 AS row_kind, spec_id AS row_id, ke_hoach_id, ma_ke_hoach, ten_san_pham, nguoi_id, ngay_ke_hoach,
                     reel_length AS chieu_dai_lay, required AS so_luong_cuon, taken, NULL AS so_cuon_cat_le,
                     NULL AS partial_id, NULL AS history_id,
                     CASE WHEN taken > 0 THEN 0 ELSE 1 END AS progress_rank, last_taken_at AS performed_at
                 FROM specs
                 WHERE required > 0 AND $wholeFilter
                 UNION ALL
-                SELECT 1, C.id, I.ke_hoach_id, I.ma_ke_hoach, I.ten_san_pham,
+                SELECT 1, C.id, I.ke_hoach_id, I.ma_ke_hoach, I.ten_san_pham, I.nguoi_id, I.ngay_ke_hoach,
                     C.ChieuDaiCanCat, NULL, NULL, 1, N.TonCuonLe_ID, H.id, $cutProgress, $cutTime
                 FROM items AS I
                 JOIN KeHoachCatNhom AS N ON N.KeHoachHang_ID = I.item_id
@@ -132,6 +194,8 @@ class WorklistPageRepository
             'so_truoc_cat' => $this->pair($row->before_start, $row->before_end),
             'so_da_cat' => $this->pair($row->cut_start, $row->cut_end),
             'so_con_lai' => $this->pair($row->after_start, $row->after_end),
+            'nguoi_cat' => $row->nguoi_cat,
+            'ngay' => substr((string) ($completed ? $row->performed_at : $row->ngay_ke_hoach), 0, 10),
             // Để app in lại tem đoạn đã cắt; lấy nguyên cuộn và việc chưa làm thì để trống.
             'history_id' => $row->history_id === null ? null : (int) $row->history_id,
             'da_xuat' => (int) ($row->da_xuat ?? 0) === 1,

@@ -24,6 +24,10 @@ object Rules {
     }
     /** Từ khóa All ở ô tìm kế hoạch xuất: lấy toàn bộ kế hoạch còn chờ xuất. */
     fun laTatCa(chu: String): Boolean = chu.trim().equals("all", ignoreCase = true)
+    /** Quét tem vào ô Lot thì chỉ lấy phần lot: cuontp;<lot>;<chiều dài>;<mã cuộn>, tem cũ là <lot>; <tên sản phẩm>. */
+    fun lotTuTem(chu: String): String = chu.trim().split(';').let { if (it[0].equals("cuontp", ignoreCase = true) && it.size > 1) it[1] else it[0] }.trim()
+    /** 2026-12-26 thành 26/12/2026. */
+    fun ngayViet(ngay: String): String = ngay.split('-').reversed().joinToString("/")
     data class Markers(val start: Long, val end: Long, val direction: Int) {
         val remaining: Long get() = kotlin.math.abs(end - start)
         fun after(length: Long): Long? = if (length in 1..remaining) (end - direction * length).takeIf { it >= 0 } else null

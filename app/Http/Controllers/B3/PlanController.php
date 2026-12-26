@@ -7,6 +7,8 @@ use App\Repositories\B3\PlanRepository;
 use App\Repositories\B3\WorklistPageRepository;
 use App\Repositories\KiemKe\KiemKeRepository;
 use App\Services\B3\PlanWorklistService;
+use App\Services\B4\ExportAccess;
+use App\Support\B3\B3Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -16,6 +18,7 @@ class PlanController extends Controller
         private PlanRepository $plans,
         private PlanWorklistService $worklist,
         private WorklistPageRepository $pages,
+        private ExportAccess $quyen,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -88,12 +91,36 @@ class PlanController extends Controller
         return response()->json(['success' => true]);
     }
 
+    /** Danh sách cho ô "Người cắt/lấy". Chỉ Admin, Wh được xem việc của người khác (anh Bill chốt 26/12). */
+    public function nguoiCat(Request $request): JsonResponse
+    {
+        $this->yeuCauXemNguoiKhac($request);
+        return response()->json(['success' => true, 'nguoi' => $this->pages->nguoiCat()]);
+    }
+
+    private function yeuCauXemNguoiKhac(Request $request): void
+    {
+        if (!$this->quyen->allowed((int) $request->user()->getAuthIdentifier())) {
+            throw B3Exception::make('VIEW_FORBIDDEN', 'Bạn chỉ xem được việc của mình.', 403);
+        }
+    }
+
     private function page(Request $request, int $userId, ?array $planIds): JsonResponse
     {
-        $input = $request->validate(['section' => 'required|in:pending,completed', 'page' => 'sometimes|integer|min:1']);
+        $input = $request->validate([
+            'section' => 'required|in:pending,completed', 'page' => 'sometimes|integer|min:1',
+            'so_kh' => 'nullable|string|max:100', 'lot' => 'nullable|string|max:100', 'ngay' => 'nullable|date_format:Y-m-d',
+            // Mã người dùng, hoặc "all" là mọi người; bỏ trống là việc của mình.
+            'nguoi' => ['nullable', 'regex:/^(all|\d{1,9})$/'],
+        ]);
+        $nguoi = $input['nguoi'] ?? null;
+        $chu = $nguoi === null ? $userId : ($nguoi === 'all' ? null : (int) $nguoi);
+        if ($chu !== $userId) {
+            $this->yeuCauXemNguoiKhac($request);
+        }
         return response()->json([
             'success' => true,
-            ...$this->pages->page($userId, $planIds, $input['section'], (int) ($input['page'] ?? 1)),
+            ...$this->pages->page($chu, $planIds, $input['section'], (int) ($input['page'] ?? 1), $input),
         ]);
     }
 }

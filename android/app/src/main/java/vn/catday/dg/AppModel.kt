@@ -39,10 +39,24 @@ class MaterialDraft(val row: JSONObject, stock: JSONObject) {
 }
 /** Thông báo nổi tự tắt (xanh = thành công, cam = cảnh báo, đỏ = bị từ chối); ma để biết thông báo nào đang hiện. */
 data class ThongBaoNoi(val tieuDe:String,val noiDung:String,val tot:Boolean,val ma:Long,val muc:MucBao=if(tot)MucBao.OK else MucBao.LOI)
+/** Bộ lọc ở màn Cắt/lấy dây. nguoi: rỗng là việc của mình, "all" là mọi người, còn lại là mã người dùng; ngay: YYYY-MM-DD. */
+data class LocViec(val soKh:String="",val lot:String="",val nguoi:String="",val tenNguoi:String="",val ngay:String=""){
+    /** Các ô đang lọc, khóa là tên tham số gửi máy chủ. */
+    val muc get()=listOf("so_kh" to soKh,"lot" to lot,"nguoi" to nguoi,"ngay" to ngay).filter{it.second.isNotEmpty()}
+    val co get()=muc.isNotEmpty()
+    fun chu(khoa:String)=when(khoa){"so_kh"->soKh;"lot"->lot;"nguoi"->tenNguoi;else->Rules.ngayViet(ngay)}
+    fun bo(khoa:String)=when(khoa){"so_kh"->copy(soKh="");"lot"->copy(lot="");"nguoi"->copy(nguoi="",tenNguoi="");else->copy(ngay="")}
+}
+data class NguoiCat(val ma:String,val ten:String)
+/** Câu hỏi in tem cuộn còn lại, chờ tem đoạn cắt có khóa sau xong mới hiện. chiOk: đã cắt hết theo kế hoạch, chỉ có nút in. */
+data class HoiTemCuon(val tem:ViecIn,val sau:String,val chiOk:Boolean)
 class AppModel(app: Application): AndroidViewModel(app) {
     private val api = PhienLamViec.api
     private val journal = Journal(app)
     var screen by mutableStateOf("01"); private set
+    private val luuMay=app.getSharedPreferences("dang_nhap",android.content.Context.MODE_PRIVATE)
+    /** Tên tài khoản đăng nhập thành công gần nhất, điền sẵn ở màn đăng nhập. Không bao giờ lưu mật khẩu. */
+    val tenDaNho get()=luuMay.getString("ten","").orEmpty()
     var busy by mutableStateOf(false); private set
     var message by mutableStateOf(""); private set
     var messageGood by mutableStateOf(false); private set
@@ -73,9 +87,15 @@ class AppModel(app: Application): AndroidViewModel(app) {
     var section by mutableStateOf("pending"); private set
     /** Kế hoạch trong tab "KH mới", chốt lúc mở tab: thẻ vừa xem còn ở lại để đọc tiếp, rời tab mới mất. */
     private var dsMoi:List<Long> = emptyList()
-    val coPhamVi get()=scopeChosen || section==TAB_MOI
-    /** Quét từ tab "KH mới" là quét trong toàn bộ kế hoạch. */
-    val keHoachQuet get()=if(section==TAB_MOI)null else planId
+    val coPhamVi get()=scopeChosen || section==TAB_MOI || loc.co
+    /** Bộ lọc đang áp dụng (spec 2026-12-26): luôn tìm trong toàn bộ kế hoạch; bỏ lọc thì trở về kế hoạch đang xem. */
+    var loc by mutableStateOf(LocViec()); private set
+    var locMo by mutableStateOf(false); private set
+    var nguoiCat by mutableStateOf<List<NguoiCat>>(emptyList()); private set
+    /** Đang xem việc của người khác thì chỉ xem: không quét, cắt hay in lại. */
+    val xemNguoiKhac get()=loc.nguoi.isNotEmpty()
+    /** Quét từ tab "KH mới" hoặc khi đang lọc là quét trong toàn bộ kế hoạch. */
+    val keHoachQuet get()=if(section==TAB_MOI || loc.co)null else planId
     var page by mutableStateOf(1); private set
     var lastPage by mutableStateOf(1); private set
     var count by mutableStateOf(0); private set
@@ -96,7 +116,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val groups get()=context?.items("groups").orEmpty()
     val actions get()=context?.optJSONArray("available_actions")?.let { a->(0 until a.length()).map{a.getString(it)} }.orEmpty()
     val cutLength get()=detail?.optLong("ChieuDaiCanCat") ?: 0L
-    val scanAllowed get()=coPhamVi && section!="completed" && worklist.isNotEmpty() && !busy && pending==null && !journalFault
+    val scanAllowed get()=coPhamVi && !xemNguoiKhac && section!="completed" && worklist.isNotEmpty() && !busy && pending==null && !journalFault
     var imported by mutableStateOf<JSONObject?>(null); private set
     private var importToken=""
     var workers by mutableStateOf<List<JSONObject>>(emptyList()); private set
@@ -115,12 +135,15 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val selectedMaterial get()=materialNumber?.let { drafts[it] }
     var confirmPlan by mutableStateOf(false)
     init { try { pending=journal.read() } catch(_:Exception){journalFault=true;notice("Không đọc được nhật ký giao dịch. Không thực hiện ghi dữ liệu trước khi quản trị kiểm tra.") } }
-    private fun notice(text:String, good:Boolean=false){message=text;messageGood=good}
-    var thongBaoNoi by mutableStateOf<ThongBaoNoi?>(null); private set
+    /** Thông báo đều nổi và tự tắt; tem in lỗi thì nằm trong màn hình (KhungInLoi), và giao dịch chưa xác minh (màn 11, nhật ký lỗi) nằm lại trong màn hình (anh Bill chốt 26/12). */
+    private fun notice(text:String, good:Boolean=false,phu:String=""){if(screen=="11" || (journalFault && screen=="01")){message=text;messageGood=good} else baoNoi(text,phu,good)}
+    var thongBao by mutableStateOf<List<ThongBaoNoi>>(emptyList()); private set
     private var maThongBao=0L
-    private fun baoNoi(tieuDe:String,noiDung:String,tot:Boolean){thongBaoNoi=ThongBaoNoi(tieuDe,noiDung,tot,++maThongBao)}
-    private fun baoKK(b:BaoKK){thongBaoNoi=ThongBaoNoi(b.tieuDe,b.noiDung,b.muc==MucBao.OK,++maThongBao,b.muc)}
-    fun tatThongBaoNoi(ma:Long){if(thongBaoNoi?.ma==ma)thongBaoNoi=null}
+    /** Nhiều nhất hai thông báo cùng hiện. */
+    private fun bao(t:ThongBaoNoi){thongBao=(thongBao.filterNot{it.tieuDe==t.tieuDe && it.noiDung==t.noiDung}+t).takeLast(2)}
+    private fun baoNoi(tieuDe:String,noiDung:String,tot:Boolean)=bao(ThongBaoNoi(tieuDe,noiDung,tot,++maThongBao))
+    private fun baoKK(b:BaoKK)=bao(ThongBaoNoi(b.tieuDe,b.noiDung,b.muc==MucBao.OK,++maThongBao,b.muc))
+    fun tatThongBao(t:ThongBaoNoi){thongBao=thongBao.filterNot{it.ma==t.ma}}
     fun clearMessage(){message=""}
     private fun show(id:String){screen=id}
     private suspend fun request(path:String,data:JSONObject?=null,query:Map<String,String> = emptyMap())=withContext(Dispatchers.IO){api.call(path,data,query)}
@@ -130,7 +153,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         viewModelScope.launch {
             try { block() } catch(e:Exception){
                 if(e is kotlinx.coroutines.CancellationException) throw e
-                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { PhienLamViec.ketThuc(getApplication()); hangIn?.xoa(); user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
+                if(e is ApiError && (e.status==401 || e.code=="USER_INACTIVE")) { PhienLamViec.ketThuc(getApplication()); hangIn?.xoa();hoiTemCuon=null; user=null;passwordOpen=false;clearPlanning();resetKK();show("01") } else if(pending!=null && user!=null) show("11")
                 notice(if(e is ApiError || e is IllegalArgumentException) e.message.orEmpty() else "Không thể xử lý yêu cầu. Kiểm tra kết nối hoặc liên hệ quản trị.")
             } finally { busy=false; choXem?.let{xemKeHoach(it)} }
         }
@@ -138,6 +161,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     fun login(name:String,password:String)=run {
         require(name.isNotBlank() && password.isNotEmpty()){ "Vui lòng nhập tài khoản và mật khẩu." }
         user=withContext(Dispatchers.IO){api.login(name.trim(),password)}
+        luuMay.edit().putString("ten",name.trim()).apply()
         PhienLamViec.dangNhap(getApplication(),user!!)
         vaoManDauTien()
     }
@@ -155,7 +179,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     val dangLamDo get()=screen in setOf("05","06","07A","07B","08","09","12B","B4-02","KK-05","KK-06","KK-10","KK-12")
     val doiMatKhauDuoc get()=pending==null && !journalFault && !dangLamDo
     fun logout()=run {
-        try {request("logout",obj())} finally {PhienLamViec.ketThuc(getApplication());hangIn?.xoa();choXem=null;user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
+        try {request("logout",obj())} finally {PhienLamViec.ketThuc(getApplication());hangIn?.xoa();hoiTemCuon=null;choXem=null;user=null;passwordOpen=false;resetScope();clearPlanning();resetB4();resetKK();show("01")}
     }
     fun password(old:String,new:String,again:String)=run {
         require(pending==null && !journalFault){"Còn giao dịch chưa xác minh."}
@@ -164,8 +188,10 @@ class AppModel(app: Application): AndroidViewModel(app) {
         require(new==again && old!=new){ "Mật khẩu xác nhận không khớp hoặc trùng mật khẩu cũ." }
         val r=request("api/account/password",obj("current_password" to old,"new_password" to new,"new_password_confirmation" to again));passwordOpen=false;clearPlanning();notice(r.s("message"),true)
     }
-    private fun resetScope(){planId=null;scopeChosen=false;plans=emptyList();worklist=emptyList();section="pending";page=1;lastPage=1;count=0;resetReel()}
-    private fun resetReel(){temCuon=null;cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
+    /** Thẻ tìm kế hoạch ở màn Cắt/lấy dây: chọn xong thì thu gọn, bấm vào thẻ để mở lại. Chưa chọn thì luôn mở. */
+    var timKeHoachMo by mutableStateOf(false)
+    private fun resetScope(){loc=LocViec();locMo=false;planId=null;scopeChosen=false;timKeHoachMo=false;plans=emptyList();worklist=emptyList();section="pending";page=1;lastPage=1;count=0;resetReel()}
+    private fun resetReel(){temCuon=null;catHet=true;cutLabelError=false;scan=null;context=null;group=null;detail=null;markers=null;firstEnd="";firstDirection=0;lastCut=0;lastAfter=null}
     private fun clearPlanning(){imported=null;importToken="";workers=emptyList();workerId=null;suffix="";note="";minimum=1;existing=emptyList();existingDetails=emptyList();acknowledged=false;existingOpen=false;materialNumber=null;drafts.clear();confirmPlan=false}
     private suspend fun loadPlans(){plans=request("api/b3/plans",query=mapOf("include_completed" to "1")).items("plans")}
     /** Vào B3 từ màn chính thì quay lại về màn chính, kể cả người không lập kế hoạch (anh Bill chốt 22/12). */
@@ -184,11 +210,27 @@ class AppModel(app: Application): AndroidViewModel(app) {
         if(!coPhamVi)return
         val moi=section==TAB_MOI
         if(moi && dsMoi.isEmpty()){worklist=emptyList();page=1;lastPage=1;count=0;return}
-        val path=if(moi || planId==null)"api/b3/worklist" else "api/b3/plans/$planId/worklist"
-        val loc=if(moi)mapOf("section" to "pending","ke_hoach" to dsMoi.joinToString(",")) else mapOf("section" to section)
-        val j=request(path,query=loc+("page" to page.toString()));worklist=j.items("rows");page=j.optInt("page",1);lastPage=j.optInt("last_page",1);count=j.optInt("total",0)
+        val path=if(moi || planId==null || loc.co)"api/b3/worklist" else "api/b3/plans/$planId/worklist"
+        val phamVi=if(moi)mapOf("section" to "pending","ke_hoach" to dsMoi.joinToString(",")) else mapOf("section" to section)
+        val j=request(path,query=phamVi+loc.muc+("page" to page.toString()))
+        // Máy chủ cũ bỏ qua bộ lọc và trả đủ danh sách: báo rõ, không để hiểu nhầm là đã lọc.
+        require(!loc.co || j.items("rows").all{it.has("nguoi_cat")}){"Máy chủ chưa có bộ lọc. Cần cập nhật máy chủ."}
+        worklist=j.items("rows");page=j.optInt("page",1);lastPage=j.optInt("last_page",1);count=j.optInt("total",0)
     }
-    fun choosePlan(id:Long?)=run{scopeChosen=false;worklist=emptyList();planId=id;section="pending";page=1;scopeChosen=true;try{loadWorklist()}catch(e:Exception){scopeChosen=false;throw e};if(id!=null)PhienLamViec.moKeHoach(id)}
+    fun moBoLoc(){
+        locMo=!locMo
+        val nguoi=user
+        if(locMo && exporter)viewModelScope.launch {
+            try { val ds=request("api/b3/nguoi-cat").items("nguoi");if(user===nguoi)nguoiCat=ds.filter{it.optLong("id")!=nguoi?.optLong("user_id")}.map{NguoiCat(it.s("id"),it.s("ten"))} }
+            catch(e:Exception){ if(e is kotlinx.coroutines.CancellationException) throw e;notice("Không tải được danh sách người cắt/lấy.") }
+        }
+    }
+    fun locViec(l:LocViec)=run{
+        loc=l.copy(soKh=l.soKh.trim(),lot=Rules.lotTuTem(l.lot));locMo=false;worklist=emptyList();page=1;lastPage=1;count=0
+        if(!coPhamVi || (xemNguoiKhac && section==TAB_MOI))section="pending"
+        loadWorklist()
+    }
+    fun choosePlan(id:Long?)=run{loc=LocViec();locMo=false;scopeChosen=false;timKeHoachMo=false;worklist=emptyList();planId=id;section="pending";page=1;scopeChosen=true;try{loadWorklist()}catch(e:Exception){scopeChosen=false;throw e};if(id!=null)PhienLamViec.moKeHoach(id)}
 
     // ── Kế hoạch mới (spec 2026-12-23): mở được kế hoạch, bấm xem thẻ việc hoặc cắt/lấy dây của kế hoạch là đã nhận ──
     var mayTatThongBao by mutableStateOf(false)
@@ -217,12 +259,17 @@ class AppModel(app: Application): AndroidViewModel(app) {
     }
     fun chooseSection(s:String)=run{section=s;page=1;worklist=emptyList();if(s==TAB_MOI)dsMoi=theoDoi.chuaNhan.map{it.id};loadWorklist()}
     fun changePage(n:Int)=run{page=n.coerceIn(1,lastPage);worklist=emptyList();loadWorklist()}
-    fun openScan(){if(scanAllowed){resetReel();show("04");clearMessage()}}
-    fun resolve(raw:String)=run{
+    /** Màn quét QR có mở sẵn camera không: bấm QUÉT QR thì mở như màn xuất kho; đã dùng đầu đọc thì các lượt quét liên tiếp sau không bật lại. */
+    var moCameraQuet by mutableStateOf(false)
+    fun openScan(){if(scanAllowed){resetReel();moCameraQuet=true;show("04");clearMessage()}}
+    /** Quét bằng camera hay đầu đọc mà lỗi thì về màn Cắt/lấy dây; gõ tay (goTay) thì ở lại, giữ mã để sửa. */
+    fun resolve(raw:String,goTay:Boolean=false)=run{
         require(screen=="04" && coPhamVi && pending==null && !journalFault){"Chưa thể quét QR."}
-        require(raw.isNotBlank() && raw.length<=2000){"Mã QR không hợp lệ."}
-        val r=request("api/b3/scan/resolve",obj("raw_qr" to raw.trim(),"ke_hoach_id" to keHoachQuet));scan=r
-        context=r.optJSONObject("selected_context");group=null;detail=null;show("05")
+        val r=try{
+            require(raw.isNotBlank() && raw.length<=2000){"Mã QR không hợp lệ."}
+            request("api/b3/scan/resolve",obj("raw_qr" to raw.trim(),"ke_hoach_id" to keHoachQuet))
+        }catch(e:Exception){if(!goTay && e !is kotlinx.coroutines.CancellationException && screen=="04")show("03");throw e}
+        scan=r;context=r.optJSONObject("selected_context");group=null;detail=null;show("05")
         context?.let { if(actions.size==1) chooseActionInternal(actions[0]) }
     }
     fun chooseContext(c:JSONObject){if(!busy){context=c;group=null;detail=null; if(actions.size==1)chooseActionInternal(actions[0])}}
@@ -265,7 +312,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         require(r.optBoolean("success")){"Chưa xác định kết quả."};clearPending();daXem(body.getLong("ke_hoach_id"));returnAfterWhole();notice("Đã lưu lấy nguyên cuộn.",true)
     }
     private suspend fun returnAfterWhole(){resetReel();show("03");worklist=emptyList();loadWorklist();if(continuous && scanAllowedAfterLoad())show("04")}
-    private fun scanAllowedAfterLoad()=coPhamVi && section!="completed" && worklist.isNotEmpty() && pending==null
+    private fun scanAllowedAfterLoad()=coPhamVi && !xemNguoiKhac && section!="completed" && worklist.isNotEmpty() && pending==null
     fun saveCut()=run {
         val d=detail;val g=group;val m=markers
         require(d!=null && g!=null && m!=null && eligible(d)){"Chọn nhóm và đoạn cắt hợp lệ."}
@@ -274,7 +321,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         // Cuộn lẻ: tuyệt đối không gửi thông số điều chỉnh, kể cả lần cắt liên tục.
         if(!isPartial){body.put("end_value",m.end);body.put("direction",m.direction)}
         val r=write("CUT","api/b3/execute/cut",body)?:return@run
-        applyCut(r.o("cut_session"),body);clearPending();daXem(body.getLong("ke_hoach_id"));if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m."+if(cutLabelError && !coMayIn)" Chưa chuẩn bị được dữ liệu tem." else "",true)
+        applyCut(r.o("cut_session"),body);clearPending();daXem(body.getLong("ke_hoach_id"));if(screen=="03")loadWorklist();notice("Đã lưu cắt ${lastCut} m",true,if(coMayIn){if(cutLabelError)"" else "Đang in tem xuất."} else if(cutLabelError)"Chưa chuẩn bị được dữ liệu tem." else "")
     }
     private fun applyCut(s:JSONObject,body:JSONObject){
         require(s.s("operation_status")=="SAVED" && s.o("last_operation").s("operation_token")==body.s("operation_token")){"Chưa xác minh được giao dịch đã lưu."}
@@ -289,15 +336,20 @@ class AppModel(app: Application): AndroidViewModel(app) {
     }
 
     // ── In tem (spec 2026-12-24-in-tem-android): máy không có đầu in thì hangIn null và ẩn mọi phần in ──
-    private val hangIn=taoMayIn(app)?.let{HangChoIn(viewModelScope,it,::layTem,xongThe={v->if(v.trangThai==TrangThaiIn.XONG)baoNoi("Đã in lại tem","${v.ten} · ${v.phu}",true) else baoNoi("Chưa in được tem",v.loi,false)},tuChoi={_,loi->baoNoi("Không in lại được",loi,false);if(loi!=ChuIn.THIEU_DU_LIEU && screen=="03" && section=="completed")run{loadWorklist()}})}
+    private val hangIn=taoMayIn(app)?.let{HangChoIn(viewModelScope,it,::layTem,xongThe={v->baoNoi((if(v.tuThe)"Đã in lại tem " else "Đã in tem ")+v.ten.replaceFirstChar(Char::lowercase),v.phu,true)},tuChoi={_,loi->baoNoi("Không in lại được",loi,false);if(loi!=ChuIn.THIEU_DU_LIEU && screen=="03" && section=="completed")run{loadWorklist()}})}
     val coMayIn get()=hangIn!=null
     var temIn by mutableStateOf<List<ViecIn>>(emptyList()); private set
     val temLoi get()=temIn.filter{it.trangThai==TrangThaiIn.LOI}
-    val temDangIn get()=temIn.firstOrNull{it.dangCho && !it.tuThe}
     private var khoaVuaCat=""
-    val temVuaCatXong get()=if(screen=="09" && temDangIn==null)temIn.firstOrNull{it.khoa==khoaVuaCat && it.trangThai==TrangThaiIn.XONG} else null
-    /** Tem cuộn còn lại của lần cắt gần nhất, chỉ in khi rời cuộn. */
+    /** Ô "Cắt toàn bộ theo kế hoạch": tích thì chỉ hỏi in tem cuộn khi hết đoạn hoặc rời cuộn, bỏ tích thì hỏi sau mỗi lần cắt. Cuộn mới là tích lại. */
+    var catHet by mutableStateOf(true)
+    /** Tem cuộn còn lại của lần cắt gần nhất, chưa hỏi có in không. */
     private var temCuon:ViecIn?=null
+    private var hoiTemCuon by mutableStateOf<HoiTemCuon?>(null)
+    /** Tem đoạn cắt đang in hoặc đang báo lỗi thì chưa hỏi, để còn bấm được IN LẠI. */
+    val hoiTemHien get()=hoiTemCuon?.takeIf{h->temIn.none{it.khoa==h.sau && it.trangThai!=TrangThaiIn.XONG}}
+    fun traLoiTemCuon(co:Boolean){val h=hoiTemHien?:return;hoiTemCuon=null;if(co)hangIn?.them(h.tem)}
+    private fun hoiTem(chiOk:Boolean){temCuon?.let{hoiTemCuon=HoiTemCuon(it,khoaVuaCat,chiOk)};temCuon=null}
     /** Chỉ gọi sau khi máy chủ xác nhận lần cắt đã lưu. */
     private fun inSauKhiCat(s:JSONObject,tem:List<LabelPayload>){
         val h=hangIn?:return
@@ -305,15 +357,16 @@ class AppModel(app: Application): AndroidViewModel(app) {
         khoaVuaCat=ViecIn.khoaDoan(id)
         h.tuIn(op.s("operation_token"),ViecIn(khoaVuaCat,"Đoạn $lastCut m","${cuoi+s.optLong("direction",1)*lastCut} → $cuoi",tem.firstOrNull(),id))
         val cuon=s.o("source").optJSONObject("partial")?.optLong("id")?:0
-        h.boCuon(cuon)
+        h.boCuon(cuon);hoiTemCuon=null
         temCuon=tem.getOrNull(1)?.let{t->ViecIn(ViecIn.khoaCuon(cuon,id),"Cuộn còn lại ${t.dai} m",t.dong.first{it.first==TemCuonDayBuilder.LOT}.second,t)}
-        if(screen=="03")inTemCuon()
+        temIn=h.viec.value // danh sách về trễ một nhịp thì câu hỏi sẽ nháy lên trước khi tem in xong
+        if(!catHet)hoiTem(false) else if(screen=="03")hoiTem(true)
     }
-    private fun inTemCuon(){temCuon?.let{hangIn?.them(it)};temCuon=null}
     private suspend fun layTem(lichSu:Long)=buildCutLabels(request("api/b3/cuts/$lichSu/label").o("label_data")).first()
     fun inLai(v:ViecIn){hangIn?.inLai(v.khoa)}
+    fun boTemLoi(v:ViecIn){hangIn?.bo(v.khoa)}
     /** Máy chủ cũ không trả history_id thì không có nút in lại. */
-    fun inLaiDuoc(r:JSONObject)=coMayIn && section=="completed" && r.optLong("history_id")>0
+    fun inLaiDuoc(r:JSONObject)=coMayIn && !xemNguoiKhac && section=="completed" && r.optLong("history_id")>0
     fun dangInThe(r:JSONObject)=temIn.any{it.khoa==ViecIn.khoaDoan(r.optLong("history_id")) && it.dangCho}
     fun inLaiThe(r:JSONObject){
         if(!inLaiDuoc(r))return
@@ -335,6 +388,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
         val r=request("api/b3/operations/${b.s("operation_token")}",query=q)
         when(r.s("operation_status")){
             "SAVED"->{
+                loc=LocViec()
                 daXem(b.getLong("ke_hoach_id"))
                 if(j.s("kind")=="CUT"){
                     val s=request("api/b3/cut-session",query=q+mapOf("group_id" to b.s("group_id"),"detail_id" to b.s("detail_id"),"operation_token" to b.s("operation_token"))).o("cut_session")
@@ -346,7 +400,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
             else->notice("Chưa tìm thấy giao dịch. Không tự động gửi lại; cần đối chiếu hiện trạng thực tế trước khi tiếp tục.")
         }
     }
-    fun finishReel()=run{require(pending==null){"Giao dịch chưa xác minh."};inTemCuon();resetReel();show("03");worklist=emptyList();loadWorklist()}
+    fun finishReel()=run{require(pending==null){"Giao dịch chưa xác minh."};hoiTem(false);resetReel();show("03");worklist=emptyList();loadWorklist()}
     fun openPlanning(){if(planner && !busy && pending==null && !journalFault){clearPlanning();show("12A")}}
     fun importExcel(uri:Uri)=run {
         require(planner){"Không có quyền lập kế hoạch."}
@@ -654,7 +708,7 @@ class AppModel(app: Application): AndroidViewModel(app) {
     init {
         hangIn?.let{h->viewModelScope.launch{h.viec.collect{temIn=it}}}
         viewModelScope.launch{PhienLamViec.theoDoi.collect{theoDoi=it;themKeHoachMoi()}}
-        viewModelScope.launch{PhienLamViec.vuaBao.collect{ds->thongBaoNoi=ThongBaoNoi("Kế hoạch mới: "+ds.joinToString(", "){it.ma},"Kéo thanh thông báo xuống rồi bấm để mở.",false,++maThongBao,MucBao.TIN)}}
+        viewModelScope.launch{PhienLamViec.vuaBao.collect{ds->bao(ThongBaoNoi("Kế hoạch mới: "+ds.joinToString(", "){it.ma},"Kéo thanh thông báo xuống rồi bấm để mở.",false,++maThongBao,MucBao.TIN))}}
         // Android dựng lại màn hình trong lúc dịch vụ nền còn chạy: vào tiếp, không bắt đăng nhập lại.
         if(PhienLamViec.conPhien){user=PhienLamViec.user;run{vaoManDauTien()}}
     }

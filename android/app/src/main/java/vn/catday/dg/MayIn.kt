@@ -37,17 +37,28 @@ class MayInIMin(context:Context):LabelPrintService{
     private val may get()=PrinterHelper.getInstance()
     @Volatile private var noi=CompletableDeferred<Unit>()
     init{ketNoi()}
+    /**
+     * Gỡ kết nối cũ rồi mới nối: thư viện dùng chung một kết nối cho cả app, đang nối mà nối thêm lần nữa thì Android không báo onConnected,
+     * app sẽ chờ mãi và báo không kết nối được (gặp khi đóng rồi mở lại màn hình app, hoặc dịch vụ in của máy tự khởi động lại).
+     */
     private fun ketNoi(){
-        val lan=CompletableDeferred<Unit>();noi=lan
+        noi=CompletableDeferred()
+        try{may.deInitPrinterService(app)}catch(_:IllegalArgumentException){} // chưa nối lần nào
         may.initPrinterService(app,object:InitPrinterCallback{
-            override fun onConnected(){lan.complete(Unit)}
-            // Dịch vụ in của máy tắt giữa chừng: lần in sau nối lại.
-            override fun onDisconnected(){if(noi===lan)noi=CompletableDeferred()}
+            // Android tự nối lại khi dịch vụ in khởi động lại, nên luôn mở lượt chờ hiện tại.
+            override fun onConnected(){noi.complete(Unit)}
+            override fun onDisconnected(){noi=CompletableDeferred()}
         })
     }
+    private suspend fun choNoi(ms:Long)=withTimeoutOrNull(ms){noi.await()}!=null
+    /** Trạng thái máy in; mất kết nối thì nối lại một lần. Chưa gửi tem nào nên nối lại không làm in hai lần. */
+    private suspend fun trangThai():Int{
+        if(choNoi(1000)){val ma=may.printerStatus;if(ma!=-1 && ma!=1)return ma}
+        ketNoi()
+        return if(choNoi(4000))may.printerStatus else -1
+    }
     override suspend fun print(label:LabelPayload):String?=withContext(Dispatchers.IO){
-        if(!noi.isCompleted){ketNoi();withTimeoutOrNull(3000){noi.await()}?:return@withContext ChuIn.KHONG_NOI}
-        cauLoiMay(may.printerStatus)?.let{return@withContext it}
+        cauLoiMay(trangThai())?.let{return@withContext it}
         val anh=VeTem.xoay(VeTem.ve(label));val xong=CompletableDeferred<Boolean>()
         may.setPrinterMode(GIAY_LIEN)
         may.printBitmap(anh,object:INeoPrinterCallback(){
@@ -62,10 +73,13 @@ class MayInIMin(context:Context):LabelPrintService{
         cauLoiMay(ma)?:if(duoc)null else "Máy in báo lỗi (mã $ma)."
     }
     private companion object{
-        /** 0 là giấy cuộn liền, 1 là tem rời có khe. Anh Bill chốt 25/12: cuộn liền rộng 50 mm, xé tay. */
+        /** 0 là giấy cuộn liền, 1 là tem rời có khe. Anh Bill chốt 25/12: cuộn liền, xé tay. */
         const val GIAY_LIEN=0
-        /** Đẩy thêm để vạch xé không phạm vào tem; chỉnh theo máy thật (dự kiến 8 đơn vị là 1 mm). */
-        const val DAY_GIAY=120
+        /**
+         * Đẩy thêm sau tem, 8 đơn vị là 1 mm. Đo trên máy thật 26/12: từ đầu in tới vạch xé khoảng 6 mm, nên 64 (8 mm) chừa khoảng 2 mm bên phải.
+         * Dưới 48 thì vạch xé cắt vào tem. Khoảng 6 mm bên trái tem sau là phần giấy này để lại, không giảm bằng số này được.
+         */
+        const val DAY_GIAY=64
     }
 }
 

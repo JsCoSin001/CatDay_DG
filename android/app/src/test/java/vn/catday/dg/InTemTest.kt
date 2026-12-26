@@ -69,10 +69,12 @@ class InTemTest {
         h.tuIn("c",viec(3));h.cho{it.singleOrNull()?.trangThai==TrangThaiIn.XONG}
     }
     @Test fun qrOnLabelReadsBackExactly(){
-        for(v in listOf("xuat;v1;le;174;TP.32401200;100;663;563;1267;981","xuat;v1;le;10174;TP.33501300;1000;2000;1000;11267;KH%20b%E1%BB%95%20sung","E1-266028/4-07-00","Cuộn đặc biệt")){
-            val o=QuyTacTem.oQr(v);val k=QuyTacTem.coO(o.size);val le=4*k;val canh=o.size*k+2*le
-            assertTrue(o.size*k<=260)
-            val px=IntArray(canh*canh){i->val x=i%canh-le;val y=i/canh-le;if(x>=0 && y>=0 && x<o.size*k && y<o.size*k && o[y/k][x/k])0 else 0xFFFFFF}
+        for(v in listOf("xuat;v1;le;174;TP.32401200;100;663;563;1267;981","xuat;v1;le;10174;TP.33501300;1000;2000;1000;11267;KH%20b%E1%BB%95%20sung","xuat;v1;le;10174;TP.32702200.ABCDEF;12500;1003;863;11372;DONHANG-2026-0001234_01","E1-266028/4-07-00","Cuộn đặc biệt")){
+            val o=QuyTacTem.oQr(v);val n=o.size;val mep=IntArray(n+1){QuyTacTem.mepO(it,n)};val le=20;val canh=QuyTacTem.CANH_QR+2*le
+            // Mọi mã cùng một cạnh; ô nhỏ nhất vẫn từ nửa mm, các ô lệch nhau tối đa 1 chấm.
+            assertEquals(0,mep[0]);assertEquals(QuyTacTem.CANH_QR,mep[n]);val rong=(0 until n).map{mep[it+1]-mep[it]};assertTrue(rong.min()>=4 && rong.max()-rong.min()<=1)
+            fun o(i:Int)=(0 until n).firstOrNull{i>=mep[it] && i<mep[it+1]}
+            val px=IntArray(canh*canh){i->val x=o(i%canh-le);val y=o(i/canh-le);if(x!=null && y!=null && o[y][x])0 else 0xFFFFFF}
             val anh=com.google.zxing.BinaryBitmap(com.google.zxing.common.HybridBinarizer(com.google.zxing.RGBLuminanceSource(canh,canh,px)))
             assertEquals(v,com.google.zxing.qrcode.QRCodeReader().decode(anh).text)
         }
@@ -84,6 +86,8 @@ class InTemTest {
     @Test fun tooWideTextGetsEllipsisAndLongNameWraps(){
         assertEquals("Công ty",QuyTacTem.catBot("Công ty"){it.length<=7});assertEquals("Công…",QuyTacTem.catBot("Công ty TNHH"){it.length<=6})
         assertEquals(listOf("QZJP2-C/XLPO","1x50mm2-SG"),QuyTacTem.haiDong("QZJP2-C/XLPO 1x50mm2-SG"){it.length<=14});assertNull(QuyTacTem.haiDong("a b c"){it.length<=1})
+        assertEquals(listOf("Dây điện","mềm tròn"),QuyTacTem.haiDongCat("Dây điện mềm tròn"){it.length<=9});assertEquals(listOf("Dây điện","mềm tròn…"),QuyTacTem.haiDongCat("Dây điện mềm tròn 4x2.5"){it.length<=9})
+        assertEquals(listOf("ABCDE","FGHI…"),QuyTacTem.haiDongCat("ABCDEFGHIJKLM"){it.length<=5})
     }
     @Test fun printerStatusTextsAndDeviceDetection(){
         assertNull(cauLoiMay(0));assertNull(cauLoiMay(8));assertEquals("Máy in hết giấy.",cauLoiMay(7));assertEquals("Nắp máy in đang mở.",cauLoiMay(3))
